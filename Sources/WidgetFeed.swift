@@ -7,7 +7,7 @@ import Network
 /// not give it fresh iCloud files; a network fetch always gets current data.
 ///
 /// Off unless `APITrackerWidgetFeedPort` is set (`defaults write
-/// com.apitracker.app APITrackerWidgetFeedPort -int 8766`). The address the
+/// app.apitracker.APITracker APITrackerWidgetFeedPort -int 8766`). The address the
 /// phone should use is read from `APITrackerWidgetFeedURL` and passed to the
 /// widget inside the snapshot, so it never has to be typed on the phone.
 final class WidgetFeed {

@@ -99,7 +99,7 @@ Harness Sync is a separate app. It handles syncing coding agent configs; it does
 External integrations (including the Paseo **API Tracker Usage** plugin) read API Tracker's local output:
 - **Local Data Directory:** `~/Library/Application Support/APITracker` (override `APITRACKER_DATA_DIR`).
 - **Balances File:** `balances.json` — top-level JSON array of objects. Required fields: `id` (`String`, lowercase `[a-z0-9._-]+`), `name`, `baseline` (`Double`), `remaining` (`Double` USD), `updated` (`Date`). Optional: `account`, `expires`, `live`, `tokensPerDay`, `runwayDays`, `runwayHours`, `cycleBaseline`, `disabled`, dynamic endpoint/auth fields.
-- **Provider Mask Icons:** `Resources/<id>-mask.png` (alpha-transparent monochrome PNG matched to `Balance.id`).
+- **Provider Mask Icons:** `Resources/<id>-mask.png` (alpha-transparent monochrome PNG matched to `Balance.id`); these feed the app's menu bar icons and are the source for the exported SVGs.
 - **Exported Provider Icons:** `ProviderIconExport` copies `<id>.svg` and `icons/manifest.json` (`[{ id, name, icon }]`) next to `balances.json` on launch. The API Tracker Usage plugin consumes both.
 - **Scriptable Widget:** Installs `API Tracker.js` into the Scriptable Documents folder and writes `api_tracker_snapshot.json` there and in the API Tracker iCloud folder.
 

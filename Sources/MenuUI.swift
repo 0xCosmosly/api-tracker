@@ -1786,7 +1786,7 @@ struct OnboardingView: View {
                         set: { app.setICloudSyncEnabled($0) }
                     ))
                     .font(.subheadline)
-                    Text("Configured in the previous step: keeps providers, agent harnesses, and baselines up to date across all your Macs.")
+                    Text("Configured in the previous step: keeps providers, baselines, sessions, and the iPhone widget up to date across all your Macs.")
                         .font(.subheadline)
                         .foregroundStyle(Color.secondary)
                 }

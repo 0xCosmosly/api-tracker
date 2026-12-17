@@ -65,7 +65,7 @@ Harness Sync syncs coding agent configs and credentials across Macs. API Tracker
 - **Test (sandboxed):** `./check.command` (uses temp `APITRACKER_*` dirs and runs UI checks; run it on the test server)
 - **Entry point:** `Sources/Main.swift` and `Sources/App.swift` (`APITrackerApp`)
 - **Main files:** `Sources/ICloudSync.swift` (provider state, vault, and widget sync), `Sources/MenuUI.swift` (Paper UI and Settings), `Sources/BrandMark.swift`, `AGENTS.md` (architecture and invariants)
-- **Don't change:** `balances.json` schema or `Resources/<id>-mask.png` naming (`AGENTS.md` — the Paseo plugin depends on them), and bundle ID `app.apitracker.APITracker`.
+- **Don't change:** `balances.json` schema, `Resources/<id>-mask.png` naming, or bundle ID `app.apitracker.APITracker` (`AGENTS.md` — other tools and saved data depend on them).
 
 ## License
 
