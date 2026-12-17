@@ -1,0 +1,31 @@
+# Build artifacts & caches
+.build/
+.cache/
+.rstack/
+test-evidence/
+*.app/
+*.zip
+*.dmg
+*.o
+*.dylib
+
+# macOS system files
+.DS_Store
+.localized
+*.swp
+*~
+
+# Local diagnostic dumps & credentials protection
+runtime.json
+diagnostics.json
+balances.json
+auth.json
+opencode.json
+*.dat
+*.bak
+*.key
+*.pem
+*.env
+*.env.*
+vault/
+*backup*

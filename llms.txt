@@ -1,0 +1,9 @@
+# API Tracker
+
+> macOS menu bar app that tracks live AI credit balances, token burn runway, and the Scriptable iPhone widget across Macs via iCloud.
+
+## Docs
+
+- [README](https://github.com/0xCosmosly/api-tracker/blob/main/README.md): overview, install, usage, and FAQ
+- [AGENTS.md](https://github.com/0xCosmosly/api-tracker/blob/main/AGENTS.md): architecture invariants, test/build commands, and plugin contracts
+- [CHANGELOG.md](https://github.com/0xCosmosly/api-tracker/blob/main/CHANGELOG.md): release history
