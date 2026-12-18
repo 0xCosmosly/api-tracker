@@ -80,9 +80,7 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
         precondition(dashboardMeta.dashboardURL != DeepSeekProvider.dashboardURL,
                      "Fixture precondition: AFM should synthesize the wrong dashboard for DeepSeek")
 
-        // Settings tabs, provider picker popularity order, and custom-provider URL entry.
-        precondition(SettingsSectionTab.allCases.map(\.title) == ["General", "iCloud Sync", "Providers"])
-        precondition(SettingsSectionTab.allCases.first == .general)
+        // Settings shows every section together, provider picker popularity order, and custom-provider URL entry.
         let popularityOrder = Balance.sortedByPopularity(Balance.initial).map(\.id)
         precondition(popularityOrder.count == Balance.initial.count)
         precondition(Set(popularityOrder) == Set(Balance.initial.map(\.id)))
@@ -93,6 +91,20 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
         let onboardingPicker = OnboardingView(app: app, onFinish: {})
         precondition(onboardingPicker.filteredProviders.map(\.id) == popularityOrder,
                      "Select Providers to Monitor must list providers in popularity order")
+        let selectedDeepSeek = OnboardingView.prioritizeSelected(
+            Balance.sortedByPopularity(Balance.initial),
+            selectedIDs: ["deepseek"],
+            selectionOrder: ["deepseek"]
+        )
+        precondition(selectedDeepSeek.first?.id == "deepseek",
+                     "Selecting a provider in onboarding must move it to the top of the list")
+        let recentSelections = OnboardingView.prioritizeSelected(
+            Balance.sortedByPopularity(Balance.initial),
+            selectedIDs: ["deepseek", "fal"],
+            selectionOrder: ["fal", "deepseek"]
+        )
+        precondition(Array(recentSelections.prefix(2).map(\.id)) == ["fal", "deepseek"],
+                     "Onboarding selections must stay pinned at the top, newest first")
         precondition(AFMProviderExtractor.normalizedProviderURL("venice.ai/settings/api")?.absoluteString == "https://venice.ai/settings/api")
         precondition(AFMProviderExtractor.normalizedProviderURL("https://venice.ai/settings/api")?.absoluteString == "https://venice.ai/settings/api")
         precondition(AFMProviderExtractor.normalizedProviderURL("") == nil)
@@ -880,7 +892,7 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
         precondition(ICloudSync.shared.statusBadge == "Off")
         app.removeProvider(id: "togetherai")
 
-        // Test SettingsPane tabbed layout initialization without presenting a window locally.
+        // Test SettingsPane single-page layout initialization without presenting a window locally.
         let settingsView = SettingsPane(app: app)
         let settingsHostingView = NSHostingView(rootView: settingsView)
         settingsHostingView.frame = NSRect(x: 0, y: 0, width: 660, height: 720)

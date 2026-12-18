@@ -95,7 +95,6 @@ public enum CloudSyncState: Equatable, Sendable {
 @MainActor
 final class ICloudSync: ObservableObject {
     public enum ICloudAccessKind: String, Sendable {
-        case fullDisk = "Full Disk Access"
         case folder = "Folder Access"
         case system = "System iCloud"
         case blocked = "Action Required"
@@ -130,17 +129,29 @@ final class ICloudSync: ObservableObject {
         return (nil, false)
     }
 
+    private func probeWritableDirectory(_ directory: URL) -> Bool {
+        let probe = directory.appendingPathComponent(".access_probe-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("probe".utf8).write(to: probe)
+            try? FileManager.default.removeItem(at: probe)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func accessKind() -> ICloudAccessKind {
         if ProcessInfo.processInfo.environment["APITRACKER_ICLOUD_DIR"] != nil {
             return .system
         }
-        if BraveSessionImporter.hasFullDiskAccess() {
-            return .fullDisk
-        }
         let (customFolder, accessing) = resolvedICloudFolder()
-        if accessing { customFolder?.stopAccessingSecurityScopedResource() }
-        if customFolder != nil {
-            return .folder
+        if let customFolder {
+            defer { if accessing { customFolder.stopAccessingSecurityScopedResource() } }
+            let destination = customFolder.lastPathComponent == "API Tracker"
+                ? customFolder
+                : customFolder.appendingPathComponent("API Tracker", isDirectory: true)
+            return probeWritableDirectory(destination) ? .folder : .blocked
         }
         if !checkAvailability() {
             return .unavailable
@@ -152,15 +163,7 @@ final class ICloudSync: ObservableObject {
         if !FileManager.default.fileExists(atPath: parent.path) {
             return .unavailable
         }
-        do {
-            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-            let probe = base.appendingPathComponent(".access_probe")
-            try Data("probe".utf8).write(to: probe)
-            try? FileManager.default.removeItem(at: probe)
-            return .system
-        } catch {
-            return .blocked
-        }
+        return probeWritableDirectory(base) ? .system : .blocked
     }
 
     static let shared = ICloudSync()
@@ -956,10 +959,14 @@ final class ICloudSync: ObservableObject {
             return true
         }
         let (customFolder, accessing) = resolvedICloudFolder()
-        if accessing { customFolder?.stopAccessingSecurityScopedResource() }
-        if customFolder != nil {
-            isAvailable = true
-            return true
+        defer { if accessing { customFolder?.stopAccessingSecurityScopedResource() } }
+        if let customFolder {
+            let destination = customFolder.lastPathComponent == "API Tracker"
+                ? customFolder
+                : customFolder.appendingPathComponent("API Tracker", isDirectory: true)
+            let writable = probeWritableDirectory(destination)
+            isAvailable = writable
+            return writable
         }
         if FileManager.default.url(forUbiquityContainerIdentifier: nil) != nil {
             isAvailable = true

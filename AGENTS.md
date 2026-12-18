@@ -1,6 +1,6 @@
 # 🤖 Agent Guide & Architecture Specification
 
-> Architecture invariants, build/test protocols, security constraints, and extension patterns for **API Tracker** (local project `API Tracker`, planned repository `0xCosmosly/api-tracker`).
+> Architecture invariants, build/test protocols, security constraints, and extension patterns for **API Tracker** (local project `API Tracker`, repository `0xCosmosly/api-tracker`).
 
 ---
 
@@ -87,9 +87,9 @@ Harness Sync is a separate app. It handles syncing coding agent configs; it does
 - `AFMSummarizer.swift` is used only for sync change narrative rephrasing with a 2,500 ms ceiling and deterministic fallback.
 
 ### 8. Settings & Onboarding Geometry
-- Settings window is 660×720 default (min 620×600), scrollable single column with tabs **General**, **iCloud Sync**, and **Providers**.
+- Settings window is 660×720 default (min 620×600), scrollable single column showing **General**, **iCloud Sync**, **Providers**, browser session, and custom provider sections together (no tab bar).
 - Onboarding window is 540×580.
-- Tab labels are **General**, **iCloud Sync**, **Providers**.
+- Onboarding provider selections move to the top of the list, newest first, and Start at Login defaults to on.
 - Select Providers lists use `Balance.sortedByPopularity(_:)`; Sort Providers lives inside Monitored Providers.
 
 ### 9. Apple Silicon Only
@@ -127,7 +127,7 @@ SKIP_INSTALL=1 ./build.command   # build and package without touching /Applicati
 ### Commit & Repository
 - Commit author: `0xCosmosly <254995568+0xCosmosly@users.noreply.github.com>`.
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`); no AI attribution.
-- Planned repository: `https://github.com/0xCosmosly/api-tracker.git` (not published yet).
+- Repository: `https://github.com/0xCosmosly/api-tracker.git`.
 
 ---
 

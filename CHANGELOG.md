@@ -14,4 +14,7 @@ All notable changes to **API Tracker** are documented in this file.
 
 ### Changed
 - **Split from Harness Sync:** Live provider balance tracking moved out of Harness Sync into its own app with bundle ID `app.apitracker.APITracker` and its own data folder at `~/Library/Application Support/APITracker`.
-- **Tabbed settings:** Settings is organized into **General**, **iCloud Sync**, and **Providers** tabs. Select Providers lists popular providers first, and Sort Providers lives inside Monitored Providers.
+- **Single-page Settings:** General, iCloud Sync, Providers, browser session, and custom providers appear together in one scrollable window, with no tab bar. Select Providers lists popular providers first, and Sort Providers lives inside Monitored Providers.
+- **Folder access on macOS 27.3:** Browser sessions and iCloud Drive now use folder-scoped access chosen with the system folder picker. Full Disk Access is no longer needed or offered.
+- **Onboarding:** Selected providers move to the top of the list, newest first. Start at Login is on by default.
+- **Connect All status:** The button only spins while Connect All is running. It shows **All Connected** with a checkmark once every active provider is connected.

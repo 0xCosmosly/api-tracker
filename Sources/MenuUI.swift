@@ -1222,18 +1222,53 @@ struct OnboardingView: View {
     @ObservedObject var app: APITrackerApp
     let onFinish: () -> Void
     @State private var step = 0
-    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var login: Bool
     @State private var searchText = ""
+    /// Most recently selected provider IDs, newest first, so onboarding
+    /// selections bubble to the top of the list where they stay visible.
+    @State private var selectionOrder: [String] = []
+
+    init(app: APITrackerApp, onFinish: @escaping () -> Void) {
+        self.app = app
+        self.onFinish = onFinish
+        let status = SMAppService.mainApp.status
+        let hasCompleted = UserDefaults.standard.bool(forKey: "HasCompletedOnboarding")
+        // Fresh installs default Start at Login on. Reopening the Welcome Tour
+        // after opting out must keep the user's off choice.
+        let defaultOn = !hasCompleted && status == .notRegistered
+        _login = State(initialValue: status == .enabled || status == .requiresApproval || defaultOn)
+    }
+
+    static func prioritizeSelected(_ providers: [Balance], selectedIDs: Set<String>, selectionOrder: [String]) -> [Balance] {
+        let ranks = Dictionary(uniqueKeysWithValues: selectionOrder.enumerated().map { ($1, $0) })
+        let selected = providers.enumerated().filter { selectedIDs.contains($0.element.id) }.sorted { lhs, rhs in
+            let leftRank = ranks[lhs.element.id] ?? Int.max
+            let rightRank = ranks[rhs.element.id] ?? Int.max
+            if leftRank != rightRank { return leftRank < rightRank }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+        let unselected = providers.filter { !selectedIDs.contains($0.id) }
+        return selected + unselected
+    }
 
     var filteredProviders: [Balance] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let ordered = Balance.sortedByPopularity(Balance.initial)
-        if query.isEmpty { return ordered }
-        return ordered.filter { p in
-            p.name.lowercased().contains(query) ||
-            p.id.lowercased().contains(query) ||
-            providerSubtitle(for: p.id).lowercased().contains(query)
+        let matches: [Balance]
+        if query.isEmpty {
+            matches = ordered
+        } else {
+            matches = ordered.filter { p in
+                p.name.lowercased().contains(query) ||
+                p.id.lowercased().contains(query) ||
+                providerSubtitle(for: p.id).lowercased().contains(query)
+            }
         }
+        return Self.prioritizeSelected(
+            matches,
+            selectedIDs: Set(app.balances.map(\.id)),
+            selectionOrder: selectionOrder
+        )
     }
 
     var allSelected: Bool {
@@ -1302,8 +1337,8 @@ struct OnboardingView: View {
                     .buttonStyle(PaperProminentButtonStyle())
                 } else {
                     Button("Finish Setup") {
-                        if login && SMAppService.mainApp.status != .enabled {
-                            app.toggleLogin()
+                        if login && !app.isLoginItemOn {
+                            app.setLoginEnabled(true)
                         }
                         onFinish()
                     }
@@ -1388,74 +1423,87 @@ struct OnboardingView: View {
                     .stroke(Color.primary.opacity(0.12), lineWidth: 1)
             )
 
-            ScrollView(.vertical, showsIndicators: true) {
-                if filteredProviders.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 24))
-                            .foregroundStyle(Color.secondary)
-                        Text("No providers match \"\(searchText)\"")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(filteredProviders, id: \.id) { provider in
-                            let isSelected = app.balances.contains(where: { $0.id == provider.id })
-                            Button {
-                                if isSelected {
-                                    app.removeProvider(id: provider.id)
-                                } else {
-                                    app.addProvider(provider)
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: isSelected ? "checkmark.square.fill" : "square")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(isSelected ? Paper.accent : Color.secondary)
-
-                                    PaperProviderBadge(id: provider.id, name: provider.name, size: 28)
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(provider.name)
-                                            .font(.system(size: 14.5, weight: .semibold))
-                                            .foregroundStyle(Color.primary)
-                                        Text(providerSubtitle(for: provider.id))
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Color.secondary)
-                                    }
-                                    Spacer()
-
-                                    if isSelected {
-                                        Text("Selected")
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundStyle(Paper.accent)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Capsule().fill(Paper.accent.opacity(0.12)))
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(isSelected ? Paper.accent.opacity(0.06) : Color.primary.opacity(0.025))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(isSelected ? Paper.accent.opacity(0.25) : Color.primary.opacity(0.06), lineWidth: 1)
-                                )
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+            ScrollViewReader { scrollProxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    if filteredProviders.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 24))
+                                .foregroundStyle(Color.secondary)
+                            Text("No providers match \"\(searchText)\"")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.secondary)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(filteredProviders, id: \.id) { provider in
+                                let isSelected = app.balances.contains(where: { $0.id == provider.id })
+                                Button {
+                                    if isSelected {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            selectionOrder.removeAll { $0 == provider.id }
+                                            app.removeProvider(id: provider.id)
+                                        }
+                                    } else {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            selectionOrder.removeAll { $0 == provider.id }
+                                            selectionOrder.insert(provider.id, at: 0)
+                                            app.addProvider(provider)
+                                        }
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            scrollProxy.scrollTo("onboardingProvidersTop", anchor: .top)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                                            .font(.system(size: 16))
+                                            .foregroundStyle(isSelected ? Paper.accent : Color.secondary)
+
+                                        PaperProviderBadge(id: provider.id, name: provider.name, size: 28)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(provider.name)
+                                                .font(.system(size: 14.5, weight: .semibold))
+                                                .foregroundStyle(Color.primary)
+                                            Text(providerSubtitle(for: provider.id))
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Color.secondary)
+                                        }
+                                        Spacer()
+
+                                        if isSelected {
+                                            Text("Selected")
+                                                .font(.system(size: 11.5, weight: .bold))
+                                                .foregroundStyle(Paper.accent)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(Capsule().fill(Paper.accent.opacity(0.12)))
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(isSelected ? Paper.accent.opacity(0.06) : Color.primary.opacity(0.025))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(isSelected ? Paper.accent.opacity(0.25) : Color.primary.opacity(0.06), lineWidth: 1)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.trailing, 4)
+                        .id("onboardingProvidersTop")
                     }
-                    .padding(.trailing, 4)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack {
                 Text("\(app.balances.filter { b in Balance.initial.contains(where: { $0.id == b.id }) }.count) of \(Balance.initial.count) native providers selected")
@@ -1481,30 +1529,15 @@ struct OnboardingView: View {
                         .font(.subheadline)
                         .fontWeight(.semibold)
                 }
-                Text("Grant Full Disk Access or choose Folder Access Only for instant access.")
+                Text("Choose your \(app.browserName) folder to grant API Tracker access. macOS grants access only to the folder you select.")
                     .font(.subheadline)
                     .foregroundStyle(Color.secondary)
                 HStack(spacing: 8) {
-                    Button(app.braveAccessKind == .fullDisk ? "Full Disk Access Granted ✓" : "Grant Full Disk Access") {
-                        app.openFullDiskAccessSettings()
-                    }
-                    .buttonStyle(PaperWhiteButtonStyle())
-                    .disabled(app.braveAccessKind == .fullDisk)
-
-                    Button(app.braveAccessKind == .folder ? "Folder Access Active ✓" : "Folder Access Only") {
+                    Button(app.braveAccessKind == .folder ? "Folder Access Active ✓" : "Grant Folder Access") {
                         app.chooseBraveProfile()
                     }
                     .buttonStyle(PaperWhiteButtonStyle())
                     .disabled(app.braveAccessKind == .folder)
-
-                    Divider()
-                        .frame(height: 16)
-                        .padding(.horizontal, 4)
-
-                    Button("Relaunch API Tracker") {
-                        app.relaunchApp()
-                    }
-                    .buttonStyle(PaperWhiteButtonStyle())
                 }
             }
             .padding(10)
@@ -1553,20 +1586,22 @@ struct OnboardingView: View {
                         app.connectAll()
                     } label: {
                         HStack(spacing: 6) {
-                            if !app.inFlight.isEmpty {
+                            if app.isConnectingAll {
                                 ProgressView().controlSize(.small)
+                            } else if app.allProvidersConnected {
+                                Image(systemName: "checkmark.circle.fill")
                             } else {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                             }
-                            Text("Connect All from \(app.browserName)")
+                            Text(app.allProvidersConnected ? "All Connected" : "Connect All from \(app.browserName)")
                         }
                     }
                     .buttonStyle(PaperProminentButtonStyle())
-                    .disabled(!app.inFlight.isEmpty)
+                    .disabled(app.isConnectingAll || !app.inFlight.isEmpty || app.allProvidersConnected || app.activeBalances.isEmpty)
 
                     Spacer()
 
-                    let connectedCount = app.balances.filter { app.isConnected($0.id) }.count
+                    let connectedCount = app.balances.filter { app.isFullyConnected($0.id) }.count
                     Text("\(connectedCount) of \(app.balances.count) connected")
                         .font(.subheadline)
                         .foregroundStyle(Color.secondary)
@@ -1668,7 +1703,7 @@ struct OnboardingView: View {
     @ViewBuilder
     private var icloudPermissionBanner: some View {
         let kind = app.iCloudAccessKind
-        if kind == .fullDisk || kind == .folder || kind == .system {
+        if kind == .folder || kind == .system {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(Color.green)
@@ -1676,7 +1711,7 @@ struct OnboardingView: View {
                     Text("iCloud Drive Access Active")
                         .font(.subheadline)
                         .fontWeight(.semibold)
-                    Text(kind == .fullDisk ? "Full Disk Access granted" : (kind == .folder ? "Folder access granted" : "System iCloud Drive ready"))
+                    Text(kind == .folder ? "Folder access granted" : "System iCloud Drive ready")
                         .font(.subheadline)
                         .foregroundStyle(Color.secondary)
                 }
@@ -1699,7 +1734,7 @@ struct OnboardingView: View {
                         .font(.subheadline)
                         .fontWeight(.semibold)
                 }
-                Text("Grant Folder Access to your iCloud Drive folder for instant access, or grant Full Disk Access in macOS System Settings.")
+                Text("Choose your iCloud Drive folder to grant API Tracker access. macOS grants access only to the folder you select.")
                     .font(.subheadline)
                     .foregroundStyle(Color.secondary)
                 HStack(spacing: 8) {
@@ -1711,12 +1746,6 @@ struct OnboardingView: View {
 
                     Button("Open iCloud Settings") {
                         app.openICloudSettings()
-                    }
-                    .buttonStyle(PaperWhiteButtonStyle())
-                    .controlSize(.small)
-
-                    Button("Full Disk Access") {
-                        app.openFullDiskAccessSettings()
                     }
                     .buttonStyle(PaperWhiteButtonStyle())
                     .controlSize(.small)
@@ -1763,8 +1792,8 @@ struct OnboardingView: View {
                 .font(.headline)
 
             VStack(alignment: .leading, spacing: 12) {
-                Toggle("Start at Login", isOn: Binding(get: { login }, set: { _ in
-                    app.toggleLogin(); login = SMAppService.mainApp.status == .enabled
+                Toggle("Start at Login", isOn: Binding(get: { login }, set: { newValue in
+                    app.setLoginEnabled(newValue); login = app.isLoginItemOn
                 }))
                 .font(.subheadline)
 
@@ -1828,6 +1857,7 @@ struct OnboardingView: View {
         let targets = filteredProviders
         if allFilteredSelected {
             for provider in targets {
+                selectionOrder.removeAll { $0 == provider.id }
                 app.removeProvider(id: provider.id)
             }
         } else {
@@ -1894,31 +1924,14 @@ public enum AFMWorkflowState: Equatable {
     }
 }
 
-enum SettingsSectionTab: String, CaseIterable, Identifiable {
-    case general = "general"
-    case icloud = "icloud"
-    case providers = "providers"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .general: return "General"
-        case .icloud: return "iCloud Sync"
-        case .providers: return "Providers"
-        }
-    }
-}
-
 struct SettingsPane: View {
     @ObservedObject var app: APITrackerApp
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var icloud = ICloudSync.shared
-    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var login = SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval
     @State private var draggedBalance: Balance?
     @State private var showAFMPanel = true
     @State private var showManageProvidersSheet = false
-    @State private var selectedSettingsTab: SettingsSectionTab = .general
     @State private var providerURLInput = ""
     @State private var afmSuccessMessage: String? = nil
     @State private var afmInput = ""
@@ -1937,34 +1950,6 @@ struct SettingsPane: View {
             return "Monitored Providers (\(app.activeBalances.count) active, \(paused) paused)"
         }
         return "Monitored Providers (\(app.balances.count))"
-    }
-
-    private var settingsTabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(SettingsSectionTab.allCases) { tab in
-                let selected = selectedSettingsTab == tab
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { selectedSettingsTab = tab }
-                } label: {
-                    Text(tab.title)
-                        .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.white : Color.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .background(
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(selected ? Paper.accent : Color.clear)
-                )
-                .accessibilityIdentifier("settings-tab-\(tab.rawValue)")
-                .accessibilityLabel(tab.title)
-            }
-        }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
     var body: some View {
@@ -2040,9 +2025,6 @@ struct SettingsPane: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Paper.accent.opacity(0.25), lineWidth: 1))
             }
 
-            settingsTabBar
-
-            if selectedSettingsTab == .general {
             // MARK: - General Preferences Card
             VStack(alignment: .leading, spacing: 14) {
                 Text("General Preferences")
@@ -2051,8 +2033,8 @@ struct SettingsPane: View {
                     .foregroundStyle(Color.primary)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Start at Login", isOn: Binding(get: { login }, set: { _ in
-                        app.toggleLogin(); login = SMAppService.mainApp.status == .enabled
+                    Toggle("Start at Login", isOn: Binding(get: { login }, set: { newValue in
+                        app.setLoginEnabled(newValue); login = app.isLoginItemOn
                     }))
                     .font(.body)
                     .foregroundStyle(Color.primary)
@@ -2076,8 +2058,6 @@ struct SettingsPane: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
             .shadow(color: Color.black.opacity(0.03), radius: 2, x: 0, y: 1)
-            } else if selectedSettingsTab == .icloud {
-
             // MARK: - iCloud Sync Card
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center, spacing: 8) {
@@ -2188,7 +2168,6 @@ struct SettingsPane: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
             .shadow(color: Color.black.opacity(0.03), radius: 2, x: 0, y: 1)
-            } else {
 
             browserSessionCard
 
@@ -2466,7 +2445,6 @@ struct SettingsPane: View {
                 Spacer()
             }
             }
-            }
             .padding(20)
         }
         .background(Color(NSColor.windowBackgroundColor))
@@ -2530,17 +2508,7 @@ struct SettingsPane: View {
     @ViewBuilder
     private var icloudPermissionBadge: some View {
         let kind = app.iCloudAccessKind
-        if kind == .fullDisk {
-            HStack(spacing: 5) {
-                Circle().fill(Color.green).frame(width: 6, height: 6)
-                Text("Full Disk Access")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(Color.green)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.green.opacity(0.12)))
-        } else if kind == .folder {
+        if kind == .folder {
             HStack(spacing: 5) {
                 Circle().fill(Color.blue).frame(width: 6, height: 6)
                 Text("Folder Access")
@@ -2594,19 +2562,13 @@ struct SettingsPane: View {
                         .font(.subheadline)
                         .fontWeight(.semibold)
                 }
-                Text("Grant Folder Access to your iCloud Drive folder for instant, permanent access, or grant Full Disk Access in macOS System Settings.")
+                Text("Grant Folder Access to your iCloud Drive folder for instant, permanent access. API Tracker only gets access to the folder you choose.")
                     .font(.subheadline)
                     .foregroundStyle(Color.secondary)
             }
 
             HStack(spacing: 8) {
-                Button(app.iCloudAccessKind == .fullDisk ? "Full Disk Access ✓" : "Grant Full Disk Access") {
-                    app.openFullDiskAccessSettings()
-                }
-                .buttonStyle(PaperWhiteButtonStyle())
-                .disabled(app.iCloudAccessKind == .fullDisk)
-
-                Button(app.iCloudAccessKind == .folder ? "Folder Access ✓" : "Folder Access Only") {
+                Button(app.iCloudAccessKind == .folder ? "Folder Access ✓" : "Grant Folder Access") {
                     app.chooseICloudFolder()
                 }
                 .buttonStyle(PaperWhiteButtonStyle())
@@ -2642,16 +2604,6 @@ struct SettingsPane: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Capsule().fill(Color.orange.opacity(0.12)))
-        } else if app.braveAccessKind == .fullDisk {
-            HStack(spacing: 5) {
-                Circle().fill(Color.green).frame(width: 6, height: 6)
-                Text("Full Disk Access")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(Color.green)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.green.opacity(0.12)))
         } else {
             HStack(spacing: 5) {
                 Circle().fill(Color.blue).frame(width: 6, height: 6)
@@ -2676,30 +2628,15 @@ struct SettingsPane: View {
                         .font(.headline)
                         .fontWeight(.semibold)
                 }
-                Text("If you already turned Full Disk Access ON in macOS System Settings, click Relaunch API Tracker to apply. You can also use Folder Access Only for instant, permanent access without System Settings.")
+                Text("Choose your \(app.browserName) folder to grant API Tracker access. macOS grants access only to the folder you select.")
                     .font(.subheadline)
                     .foregroundStyle(Color.secondary)
                 HStack(spacing: 8) {
-                    Button(app.braveAccessKind == .fullDisk ? "Full Disk Access Granted ✓" : "Grant Full Disk Access") {
-                        app.openFullDiskAccessSettings()
-                    }
-                    .buttonStyle(PaperWhiteButtonStyle())
-                    .disabled(app.braveAccessKind == .fullDisk)
-
-                    Button(app.braveAccessKind == .folder ? "Folder Access Active ✓" : "Folder Access Only") {
+                    Button(app.braveAccessKind == .folder ? "Folder Access Active ✓" : "Grant Folder Access") {
                         app.chooseBraveProfile()
                     }
                     .buttonStyle(PaperWhiteButtonStyle())
                     .disabled(app.braveAccessKind == .folder)
-
-                    Divider()
-                        .frame(height: 16)
-                        .padding(.horizontal, 4)
-
-                    Button("Relaunch API Tracker") {
-                        app.relaunchApp()
-                    }
-                    .buttonStyle(PaperWhiteButtonStyle())
                 }
             }
             .padding(12)
@@ -2710,24 +2647,14 @@ struct SettingsPane: View {
 
     @ViewBuilder
     private var browserSessionActions: some View {
-        let allConnected = !app.inFlight.isEmpty || app.activeBalances.allSatisfy { app.isConnected($0.id) }
+        let allConnected = app.allProvidersConnected
+        let anyInFlight = !app.inFlight.isEmpty
         HStack(spacing: 8) {
-            Button(app.braveAccessKind == .fullDisk ? "Full Disk Access ✓" : "Grant Full Disk Access") {
-                app.openFullDiskAccessSettings()
-            }
-            .buttonStyle(PaperWhiteButtonStyle())
-            .disabled(app.braveAccessKind == .fullDisk)
-
-            Button(app.braveAccessKind == .folder ? "Folder Access ✓" : "Folder Access Only") {
+            Button(app.braveAccessKind == .folder ? "Folder Access ✓" : "Grant Folder Access") {
                 app.chooseBraveProfile()
             }
             .buttonStyle(PaperWhiteButtonStyle())
             .disabled(app.braveAccessKind == .folder)
-
-            Button("Relaunch") {
-                app.relaunchApp()
-            }
-            .buttonStyle(PaperWhiteButtonStyle())
 
             Spacer()
 
@@ -2735,16 +2662,18 @@ struct SettingsPane: View {
                 app.connectAll()
             } label: {
                 HStack(spacing: 5) {
-                    if !app.inFlight.isEmpty {
+                    if app.isConnectingAll {
                         ProgressView().controlSize(.small)
+                    } else if allConnected {
+                        Image(systemName: "checkmark.circle.fill")
                     } else {
                         Image(systemName: "arrow.triangle.2.circlepath")
                     }
-                    Text("Connect All")
+                    Text(allConnected ? "All Connected" : "Connect All")
                 }
             }
             .buttonStyle(PaperProminentButtonStyle())
-            .disabled(allConnected)
+            .disabled(app.isConnectingAll || anyInFlight || allConnected || app.activeBalances.isEmpty)
         }
     }
 

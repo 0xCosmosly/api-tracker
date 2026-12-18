@@ -115,7 +115,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             return .notInstalled(browser: browserName)
         }
         if isBraveAccessBlocked {
-            return .blocked(browser: browserName, hint: "Grant Full Disk Access or choose your \(browserName) profile folder.")
+            return .blocked(browser: browserName, hint: "Grant folder access in Settings and choose your \(browserName) profile folder.")
         }
         let profile = selectedBraveProfileID
         return .authorized(accessKind: braveAccessKind.rawValue, profile: profile, profilesCount: availableBraveProfiles.count)
@@ -521,7 +521,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
         let kind = BraveSessionImporter.accessKind()
         if kind == .blocked {
-            return "macOS blocked access to \(browser). Grant Full Disk Access or choose your \(browser) profile folder."
+            return "macOS blocked access to \(browser). Grant folder access and choose your \(browser) profile folder."
         }
         let profiles = BraveSessionImporter.availableProfiles()
         let profileName: String
@@ -531,15 +531,27 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         } else {
             profileName = profiles.first?.displayName ?? "Default"
         }
-        let accessDesc = (kind == .fullDisk) ? "Full Disk Access active" : "Folder access active"
-        return "\(accessDesc) · Selected profile: \(profileName)"
+        return "Folder access active · Selected profile: \(profileName)"
     }()
     var clients: [String:SessionHTTP] = [:]
     @Published var inFlight = Set<String>()
+    @Published var isConnectingAll = false
+    var allProvidersConnected: Bool {
+        !activeBalances.isEmpty && activeBalances.allSatisfy { isFullyConnected($0.id) }
+    }
+    /// True only when the provider has a healthy connection (or a saved
+    /// credential with no explicit failure state). A failed connect leaves the
+    /// provider in `.degraded`, which must not count as "All Connected".
+    func isFullyConnected(_ provider: String) -> Bool {
+        if let state = providerConnectionStates[provider] {
+            if case .connected = state { return true }
+            return false
+        }
+        return isConnected(provider)
+    }
     var lastRefresh: Date?
     var items: [NSStatusItem] = []
     var timer: Timer?
-    var fdaPollTimer: Timer?
     var appError: String?
     var settingsWindow: NSWindow?
     var onboardingWindow: NSWindow?
@@ -765,8 +777,6 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 "appName": Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "",
                 "bundleID": Bundle.main.bundleIdentifier ?? "",
                 "braveAccessKind": braveAccessKind.rawValue,
-                "hasFullDiskAccess": BraveSessionImporter.hasFullDiskAccess(),
-                "fdaDebugLog": BraveSessionImporter.fdaDebugLog,
                 "isBraveAccessBlocked": isBraveAccessBlocked,
                 "selectedBraveProfileID": selectedBraveProfileID,
                 "braveProfileStatus": braveProfileStatus,
@@ -892,7 +902,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             return
         }
         if isBraveAccessBlocked {
-            braveProfileStatus = "macOS blocked access to \(browserName). Grant Full Disk Access or choose your \(browserName) profile folder."
+            braveProfileStatus = "macOS blocked access to \(browserName). Grant folder access and choose your \(browserName) profile folder."
             return
         }
         let profileName: String
@@ -910,8 +920,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             }
             profileName = availableBraveProfiles.first(where: { $0.id == selectedBraveProfileID })?.displayName ?? selectedBraveProfileID
         }
-        let accessDesc = (braveAccessKind == .fullDisk) ? "Full Disk Access active" : "Folder access active"
-        braveProfileStatus = "\(accessDesc) · Selected profile: \(profileName)"
+        braveProfileStatus = "Folder access active · Selected profile: \(profileName)"
     }
 
     func selectBraveProfile(id: String) {
@@ -930,7 +939,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     func chooseBraveProfile() {
         let panel = NSOpenPanel()
         panel.title = "Grant Access to \(browserName) Browser"
-        panel.message = "Select your '\(browserName)' folder (or a profile folder like 'Default') to allow API Tracker to import your sessions."
+        panel.message = "Select your '\(browserName)' folder (or a profile folder like 'Default') to allow API Tracker to import your sessions. API Tracker only gets access to the folder you choose."
         panel.prompt = "Grant Access"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -970,7 +979,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     func chooseICloudFolder() {
         let panel = NSOpenPanel()
-        panel.message = "Select your iCloud Drive folder (or local Documents) for API Tracker"
+        panel.message = "Select your iCloud Drive folder (or local Documents) for API Tracker. API Tracker only gets access to the folder you choose."
         panel.prompt = "Grant Access"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1000,9 +1009,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     func openICloudSettings() {
         let urls = [
             "x-apple.systempreferences:com.apple.AppleIDSettings-Settings.extension",
-            "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings",
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+            "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings"
         ]
         for u in urls {
             if let url = URL(string: u), NSWorkspace.shared.open(url) {
@@ -1035,48 +1042,6 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 mutableDomain["MenuBarItemManager.savedSectionOrder"] = newOrder
                 UserDefaults.standard.setPersistentDomain(mutableDomain, forName: suite)
             }
-        }
-    }
-
-    func openFullDiskAccessSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-            NSWorkspace.shared.open(url)
-        }
-        fdaPollTimer?.invalidate()
-        var remaining = 30
-        fdaPollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
-            Task { @MainActor in
-                guard let self else { timer.invalidate(); return }
-                self.refreshBraveProfiles()
-                remaining -= 1
-                if !self.isBraveAccessBlocked || remaining <= 0 {
-                    timer.invalidate()
-                    self.fdaPollTimer = nil
-                }
-            }
-        }
-    }
-
-    func relaunchApp() {
-        let bundleURL = Bundle.main.bundleURL
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let escapedPath = bundleURL.path.replacingOccurrences(of: "'", with: "'\\''")
-        let script = """
-        while /bin/kill -0 \(pid) 2>/dev/null; do
-            /bin/sleep 0.05
-        done
-        /bin/sleep 0.1
-        /usr/bin/open '\(escapedPath)'
-        """
-        let relaunch = Process()
-        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
-        relaunch.arguments = ["-c", script]
-        relaunch.standardInput = FileHandle.nullDevice
-        relaunch.standardOutput = FileHandle.nullDevice
-        relaunch.standardError = FileHandle.nullDevice
-        try? relaunch.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            NSApp.terminate(nil)
         }
     }
 
@@ -1134,14 +1099,11 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                     alert.icon = NSApp.applicationIconImage ?? BrandMark.appIconImage(size: 128)
                     alert.messageText = "\(browserName) Access Blocked by macOS"
                     alert.informativeText = error.localizedDescription
-                    alert.addButton(withTitle: "Grant Full Disk Access")
-                    alert.addButton(withTitle: "Folder Access Only")
+                    alert.addButton(withTitle: "Grant Folder Access")
                     alert.addButton(withTitle: "Cancel")
                     NSApp.activate(ignoringOtherApps: true)
                     let response = alert.runModal()
                     if response == .alertFirstButtonReturn {
-                        openFullDiskAccessSettings()
-                    } else if response == .alertSecondButtonReturn {
                         chooseBraveProfile()
                     }
                 } else {
@@ -1151,13 +1113,12 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
     }
     func connectAll() {
+        guard !isConnectingAll, inFlight.isEmpty else { return }
+        isConnectingAll = true
         Task {
-            defer {
-                inFlight.removeAll()
-                updateTitles()
-            }
-            let targets = balances.filter { $0.isEnabled && !isConnected($0.id) }
+            let targets = balances.filter { $0.isEnabled && !isFullyConnected($0.id) }
             guard !targets.isEmpty else {
+                isConnectingAll = false
                 updateTitles()
                 return
             }
@@ -1165,6 +1126,11 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             for balance in targets {
                 inFlight.insert(balance.id)
                 setConnectionState(for: balance.id, to: .connecting(isInitial: false))
+            }
+            defer {
+                isConnectingAll = false
+                for balance in targets { inFlight.remove(balance.id) }
+                updateTitles()
             }
             updateTitles()
 
@@ -1765,12 +1731,33 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    @objc func toggleLogin() {
+    var isLoginItemOn: Bool {
+        let status = SMAppService.mainApp.status
+        return status == .enabled || status == .requiresApproval
+    }
+    func setLoginEnabled(_ enabled: Bool) {
+        let status = SMAppService.mainApp.status
         do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-            if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            if enabled {
+                switch status {
+                case .enabled:
+                    break
+                case .requiresApproval:
+                    // Already registered; the user just needs to approve it.
+                    SMAppService.openSystemSettingsLoginItems()
+                default:
+                    try SMAppService.mainApp.register()
+                    if SMAppService.mainApp.status == .requiresApproval {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                }
+            } else if status == .enabled || status == .requiresApproval {
+                try SMAppService.mainApp.unregister()
+            }
         } catch { alert("Start at Login", "macOS could not change the login item: \(error.localizedDescription)") }
+    }
+    @objc func toggleLogin() {
+        setLoginEnabled(!isLoginItemOn)
     }
     @objc func openMergedBilling() {
         if mergedProvider == "overview" {

@@ -254,122 +254,46 @@ enum BraveSessionImporter {
             .appendingPathComponent(currentBrowser.appSupportRelativePath)
     }
     static var accessError: String {
-        "macOS blocked access to \(currentBrowser.name)'s profile files. In Settings, click 'Choose \(currentBrowser.name) Profile…' to grant folder access (or grant Full Disk Access in macOS System Settings)."
+        "macOS blocked access to \(currentBrowser.name)'s profile files. In Settings, click 'Grant Folder Access' and choose your \(currentBrowser.name) folder."
     }
 
     enum BraveAccessKind: String, Sendable {
-        case fullDisk = "Full Disk Access"
         case folder = "Folder Access"
         case blocked = "Action Required"
     }
 
-    static nonisolated(unsafe) var fdaDebugLog: [String] = []
-
-    static func hasFullDiskAccess() -> Bool {
-        fdaDebugLog.removeAll()
-        // 1. Test standard macOS locations requiring Full Disk Access
-        let safariBookmarks = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Safari/Bookmarks.plist")
-        do {
-            let h = try FileHandle(forReadingFrom: safariBookmarks)
-            try h.close()
-            fdaDebugLog.append("safariBookmarks: true")
-            return true
-        } catch {
-            fdaDebugLog.append("safariBookmarks error: \(error.localizedDescription)")
-        }
-
-        let safariCloudTabs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Safari/CloudTabs.db")
-        do {
-            let h = try FileHandle(forReadingFrom: safariCloudTabs)
-            try h.close()
-            fdaDebugLog.append("safariCloudTabs: true")
-            return true
-        } catch {
-            fdaDebugLog.append("safariCloudTabs error: \(error.localizedDescription)")
-        }
-
-        let userTCC = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
-        do {
-            let h = try FileHandle(forReadingFrom: userTCC)
-            try h.close()
-            fdaDebugLog.append("userTCC: true")
-            return true
-        } catch {
-            fdaDebugLog.append("userTCC error: \(error.localizedDescription)")
-        }
-
-        // 2. Test reading Local State in Brave default root
-        let localState = defaultBrowserRoot.appendingPathComponent("Local State")
-        do {
-            let h = try FileHandle(forReadingFrom: localState)
-            try h.close()
-            fdaDebugLog.append("localState: true")
-            return true
-        } catch {
-            fdaDebugLog.append("localState (\(localState.path)) error: \(error.localizedDescription)")
-        }
-
-        // 3. Test direct access to Brave cookie database
-        for prof in ["Default", "Profile 1", "Profile 2", "Profile 3", "Profile 4", "Profile 5"] {
-            for suffix in ["Network/Cookies", "Cookies"] {
-                let cookieFile = defaultBrowserRoot.appendingPathComponent(prof).appendingPathComponent(suffix)
-                if FileManager.default.fileExists(atPath: cookieFile.path) {
-                    do {
-                        let h = try FileHandle(forReadingFrom: cookieFile)
-                        try h.close()
-                        fdaDebugLog.append("cookieFile: \(cookieFile.lastPathComponent) true")
-                        return true
-                    } catch {
-                        fdaDebugLog.append("cookieFile (\(cookieFile.path)) error: \(error.localizedDescription)")
-                    }
-                }
-            }
-        }
-
-        // 4. Test direct access to Brave root directory
+    /// Checks access to the specific browser folder API Tracker needs instead of
+    /// probing unrelated protected locations. Starting with macOS 27.3, Full
+    /// Disk Access can be limited to specific folders, so permission must be
+    /// handled per folder rather than as a global yes/no.
+    static func canReadFolder(_ url: URL) -> Bool {
         var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: defaultBrowserRoot.path, isDirectory: &isDir), isDir.boolValue {
-            do {
-                let contents = try FileManager.default.contentsOfDirectory(atPath: defaultBrowserRoot.path)
-                fdaDebugLog.append("contentsOfDirectory: \(contents.count) items")
-                return !contents.isEmpty
-            } catch {
-                fdaDebugLog.append("contentsOfDirectory error: \(error.localizedDescription)")
-            }
-        } else {
-            fdaDebugLog.append("defaultBrowserRoot does not exist or not dir: \(defaultBrowserRoot.path)")
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
         }
-
-        return false
+        return (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
     }
 
     static func accessKind() -> BraveAccessKind {
-        if hasFullDiskAccess() {
-            return .fullDisk
-        }
         let (root, accessing) = resolvedBrowserRoot()
         defer { if accessing { root.stopAccessingSecurityScopedResource() } }
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue {
-            if let entries = try? FileManager.default.contentsOfDirectory(atPath: root.path), !entries.isEmpty {
-                return .folder
-            }
-        }
-        if UserDefaults.standard.data(forKey: profileBookmarkKey) != nil ||
-           UserDefaults.standard.data(forKey: rootBookmarkKey) != nil ||
-           UserDefaults.standard.string(forKey: "BraveProfilePath") != nil {
+        if canReadFolder(root) {
             return .folder
+        }
+        if let bookmark = UserDefaults.standard.data(forKey: profileBookmarkKey) {
+            var stale = false
+            if let profileURL = try? ProfileBookmark.resolve(bookmark, stale: &stale) {
+                let profileAccessing = profileURL.startAccessingSecurityScopedResource()
+                defer { if profileAccessing { profileURL.stopAccessingSecurityScopedResource() } }
+                if canReadFolder(profileURL) {
+                    return .folder
+                }
+            }
         }
         return .blocked
     }
 
     static func resolvedBrowserRoot() -> (url: URL, accessing: Bool) {
-        if hasFullDiskAccess() {
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: defaultBrowserRoot.path, isDirectory: &isDir), isDir.boolValue {
-                return (defaultBrowserRoot, false)
-            }
-        }
         if let bookmark = UserDefaults.standard.data(forKey: rootBookmarkKey) {
             var stale = false
             if let url = try? ProfileBookmark.resolve(bookmark, stale: &stale) {

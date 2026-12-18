@@ -29,14 +29,9 @@ actor SessionHTTP {
         if let data = try? KeychainVault.load(provider), let cookies = try? JSONDecoder().decode([StoredCookie].self,from:data), !cookies.isEmpty {
             return SessionHTTP(provider:provider,cookies:cookies,dynamicHost:dynamicHost)
         }
-        if BraveSessionImporter.hasFullDiskAccess() ||
-           UserDefaults.standard.data(forKey: BraveSessionImporter.profileBookmarkKey) != nil ||
-           UserDefaults.standard.data(forKey: BraveSessionImporter.rootBookmarkKey) != nil ||
-           UserDefaults.standard.string(forKey: "BraveProfilePath") != nil ||
-           UserDefaults.standard.string(forKey: "BraveBrowserRootPath") != nil {
-            if let client = try? SessionHTTP.connect(provider: provider, cookieDomain: cookieDomain, dynamicHost: dynamicHost, interactive: false) {
-                return client
-            }
+        if BraveSessionImporter.accessKind() != .blocked,
+           let client = try? SessionHTTP.connect(provider: provider, cookieDomain: cookieDomain, dynamicHost: dynamicHost, interactive: false) {
+            return client
         }
         let provName = provider == "crowbot" ? "Crowbot" : provider == "fireworks" ? "Fireworks" : provider == "aistudio" ? "Google AI Studio" : provider == "cerebras" ? "Cerebras" : provider == "refuseless" ? "Refuseless" : provider == "lutheos" ? "Lutheos" : provider == "unaligned" ? "Unaligned" : provider == "yeta" ? "Yeta" : provider == "heimdallm" ? "Heimdallm" : provider == "together" ? "Together AI" : "Google Cloud"
         throw ConnectorError.message("Connect \(provName) in Settings first.")

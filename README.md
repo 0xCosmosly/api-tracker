@@ -2,7 +2,7 @@
 
 macOS menu bar app that tracks live AI credit balances, token burn rate, and runway across AI inference providers.
 
-![API Tracker menu bar overview and provider tabs](docs/images/popovers_showcase.png)
+![API Tracker Settings showing general preferences, iCloud sync, browser access, and monitored providers](docs/images/settings.png)
 
 ## What it does
 
@@ -33,7 +33,7 @@ To build from source on an Apple Silicon Mac:
 
 ## How to use
 
-1. Complete the short setup tour to pick your providers and grant browser profile access.
+1. Complete the short setup tour to pick your providers and choose your browser folder when asked.
 2. Turn on **Sync with iCloud** in the setup tour or **Settings → iCloud Sync** to keep balances and the widget current across Macs.
 3. Click any menu bar icon (or the merged gauge) to view balances, burn rate, and provider tabs.
 4. Add or reorder providers in **Settings → Providers**.
