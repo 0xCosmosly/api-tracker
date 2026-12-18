@@ -2,18 +2,41 @@
 
 macOS menu bar app that tracks live AI credit balances, token burn rate, and runway across AI inference providers.
 
-<img src="docs/images/popovers_showcase.png" width="800" alt="API Tracker menu bar menu showing the Overview with three provider balances and the Fireworks detail view">
+<img src="docs/images/popovers_showcase.png" width="800" alt="API Tracker menu bar menus open over a macOS desktop showing the Overview with four provider balances and the OpenRouter detail view">
 
 ## What it does
 
-- **Live menu bar balances:** Shows remaining USD credits and percentage gauges for Vertex AI, Fireworks, Cerebras, Google AI Studio, Venice AI, Refuseless, Lutheos, Unaligned, Crowbot, Yeta, Heimdallm, OpenRouter, DeepSeek, xAI, fal, Kimi / Moonshot, Together AI, and SiliconFlow.
+- **Live menu bar balances:** Shows remaining USD credits and percentage gauges for every supported provider listed below.
 - **Burn rate and runway:** Estimates tokens per day and how many days of credit remain.
 - **No browser tabs left open:** Reads your signed-in browser session locally (Brave, Chrome, Arc, Edge, Vivaldi, or Chromium) and keeps tokens in macOS Keychain.
 - **API-key providers:** OpenRouter, DeepSeek, xAI, fal, Kimi / Moonshot, Together AI, and SiliconFlow use Keychain-stored API keys that stay local to each Mac. OpenRouter organizations need a Management key, xAI needs a Management key plus a Team ID, and fal needs billing read access.
 - **Console-only cases:** Together AI reads your signed-in billing console because its API/CLI don't return a balance. SiliconFlow's balance endpoint is currently retired (HTTP 410), so the app points you to its console.
-- **Custom providers:** Paste a provider URL and Apple's on-device model detects its balance endpoint, or paste a cURL command or JSON response directly.
+- **Custom providers (alpha):** Adds unsupported providers with Apple's on-device Foundation Models (AFM) by URL, cURL, or JSON.
 - **Multi-Mac sync and iPhone widget:** Keeps providers, baselines, browser sessions, and the Scriptable iPhone widget current through your private iCloud Drive.
 - **Balance icons for Paseo:** Exports provider SVGs and a manifest next to its local data for the API Tracker Usage plugin.
+
+## Supported providers
+
+- Vertex AI
+- Fireworks
+- Cerebras
+- Google AI Studio
+- Venice AI
+- Refuseless
+- Lutheos
+- Unaligned
+- Crowbot
+- Yeta
+- Heimdallm
+- OpenRouter
+- DeepSeek
+- xAI
+- fal
+- Kimi / Moonshot
+- Together AI
+- SiliconFlow
+
+**Add a currently unsupported provider (alpha):** In **Settings → Providers**, use **Add Custom / Unsupported Provider (Apple Local AI)** and enter the provider's URL. The alpha process uses Apple's on-device Foundation Models (AFM) to detect the balance endpoint. You can also paste a cURL command or JSON response directly, review the detected settings, and add the provider.
 
 ## Who it's for
 
