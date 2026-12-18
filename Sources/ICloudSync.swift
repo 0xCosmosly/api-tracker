@@ -129,16 +129,21 @@ final class ICloudSync: ObservableObject {
         return (nil, false)
     }
 
-    private func probeWritableDirectory(_ directory: URL) -> Bool {
-        let probe = directory.appendingPathComponent(".access_probe-\(UUID().uuidString)")
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data("probe".utf8).write(to: probe)
-            try? FileManager.default.removeItem(at: probe)
-            return true
-        } catch {
-            return false
+    /// Checks whether `directory` can be used for sync without creating or
+    /// modifying anything inside it. Writing a probe file here used to trip
+    /// the iCloud folder file monitor, which ran another sync, wrote another
+    /// probe, and spun forever at 100% CPU.
+    static func directoryIsUsable(_ directory: URL) -> Bool {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: directory.path, isDirectory: &isDir) {
+            guard isDir.boolValue, fm.isWritableFile(atPath: directory.path) else { return false }
+            return (try? fm.contentsOfDirectory(atPath: directory.path)) != nil
         }
+        let parent = directory.deletingLastPathComponent()
+        guard fm.fileExists(atPath: parent.path, isDirectory: &isDir), isDir.boolValue,
+              fm.isWritableFile(atPath: parent.path) else { return false }
+        return (try? fm.contentsOfDirectory(atPath: parent.path)) != nil
     }
 
     func accessKind() -> ICloudAccessKind {
@@ -151,7 +156,7 @@ final class ICloudSync: ObservableObject {
             let destination = customFolder.lastPathComponent == "API Tracker"
                 ? customFolder
                 : customFolder.appendingPathComponent("API Tracker", isDirectory: true)
-            return probeWritableDirectory(destination) ? .folder : .blocked
+            return Self.directoryIsUsable(destination) ? .folder : .blocked
         }
         if !checkAvailability() {
             return .unavailable
@@ -163,7 +168,7 @@ final class ICloudSync: ObservableObject {
         if !FileManager.default.fileExists(atPath: parent.path) {
             return .unavailable
         }
-        return probeWritableDirectory(base) ? .system : .blocked
+        return Self.directoryIsUsable(base) ? .system : .blocked
     }
 
     static let shared = ICloudSync()
@@ -964,9 +969,9 @@ final class ICloudSync: ObservableObject {
             let destination = customFolder.lastPathComponent == "API Tracker"
                 ? customFolder
                 : customFolder.appendingPathComponent("API Tracker", isDirectory: true)
-            let writable = probeWritableDirectory(destination)
-            isAvailable = writable
-            return writable
+            let usable = Self.directoryIsUsable(destination)
+            isAvailable = usable
+            return usable
         }
         if FileManager.default.url(forUbiquityContainerIdentifier: nil) != nil {
             isAvailable = true

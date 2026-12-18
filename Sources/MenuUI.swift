@@ -1307,11 +1307,11 @@ struct OnboardingView: View {
                 if step == 0 {
                     welcomeStep
                 } else if step == 1 {
-                    providersStep
-                } else if step == 2 {
-                    braveStep
-                } else if step == 3 {
                     icloudStep
+                } else if step == 2 {
+                    providersStep
+                } else if step == 3 {
+                    braveStep
                 } else {
                     preferencesStep
                 }
@@ -1370,7 +1370,7 @@ struct OnboardingView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
             .shadow(color: Color.black.opacity(0.03), radius: 2, x: 0, y: 1)
 
-            Text("Setup takes under a minute. Next, choose which providers you want to monitor.")
+            Text("Setup takes under a minute. Next, we will check if iCloud Sync is available.")
                 .font(.subheadline)
                 .foregroundStyle(Color.secondary)
         }
@@ -1680,14 +1680,20 @@ struct OnboardingView: View {
 
                 Divider().opacity(0.6)
 
+                let iCloudReady = app.iCloudAccessKind == .folder || app.iCloudAccessKind == .system
                 Toggle("Enable iCloud Sync", isOn: Binding(
                     get: { app.iCloudSyncEnabled },
                     set: { app.setICloudSyncEnabled($0) }
                 ))
                 .font(.headline)
+                .disabled(!app.iCloudSyncEnabled && !iCloudReady)
 
                 if app.iCloudSyncEnabled {
                     Text("Your monitored providers and baselines stay up to date on every Mac you sign in to.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                } else if iCloudReady {
+                    Text("iCloud Sync is available. Turn it on to keep your providers, baselines, and iPhone widget in sync across your Macs.")
                         .font(.subheadline)
                         .foregroundStyle(Color.secondary)
                 }
@@ -1698,6 +1704,7 @@ struct OnboardingView: View {
             .shadow(color: Color.black.opacity(0.03), radius: 2, x: 0, y: 1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear { app.refreshICloudAccess() }
     }
 
     @ViewBuilder
@@ -1803,19 +1810,6 @@ struct OnboardingView: View {
                     Toggle("Merge provider icons into a single menu bar item", isOn: Binding(get: { app.mergeIcons }, set: { app.setMergeIcons($0) }))
                         .font(.subheadline)
                     Text("Keeps your menu bar clean by displaying one compact status icon.")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondary)
-                }
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Sync with iCloud", isOn: Binding(
-                        get: { app.iCloudSyncEnabled },
-                        set: { app.setICloudSyncEnabled($0) }
-                    ))
-                    .font(.subheadline)
-                    Text("Configured in the previous step: keeps providers, baselines, sessions, and the iPhone widget up to date across all your Macs.")
                         .font(.subheadline)
                         .foregroundStyle(Color.secondary)
                 }

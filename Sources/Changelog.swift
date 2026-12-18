@@ -70,7 +70,7 @@ public final class ChangelogManager: ObservableObject {
         if entries.contains(where: { $0.isCurrent(currentVersion: current) }) {
             self.selectedVersion = current
         } else {
-            self.selectedVersion = entries.first?.version ?? "0.1.0"
+            self.selectedVersion = entries.first?.version ?? "0.1.1"
         }
     }
 
@@ -177,6 +177,29 @@ public final class ChangelogManager: ObservableObject {
 
     public static func builtInEntries() -> [ChangelogEntry] {
         return [
+            ChangelogEntry(
+                version: "0.1.1",
+                releaseDate: "December 17, 2026",
+                title: "API Tracker 0.1.1 — Responsive Menu Bar & iCloud Onboarding",
+                summary: "Fixes a rare iCloud sync loop that could stall the menu bar and makes iCloud setup the first onboarding step.",
+                highlights: [
+                    "Removes the iCloud loop that could make API Tracker spin at 100% CPU",
+                    "Checks iCloud Sync availability first during onboarding",
+                    "Asks you to enable iCloud Sync when it is available"
+                ],
+                notes: """
+# API Tracker 0.1.1
+
+## Fixed
+
+- **Menu bar responsiveness:** Removed an iCloud sync loop that could make API Tracker spin at 100% CPU.
+
+## Changed
+
+- **Onboarding iCloud step:** Checks iCloud Sync availability first and asks you to turn it on when available.
+""",
+                releaseURL: nil
+            ),
             ChangelogEntry(
                 version: "0.1.0",
                 releaseDate: "December 17, 2026",

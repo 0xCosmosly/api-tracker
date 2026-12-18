@@ -2,6 +2,14 @@
 
 All notable changes to **API Tracker** are documented in this file.
 
+## [0.1.1] - 2026-12-17
+
+### Fixed
+- **Menu bar responsiveness:** Fixed an iCloud sync loop that could make API Tracker spin at 100% CPU. Folder checks no longer write probe files into the synced folder.
+
+### Changed
+- **Onboarding iCloud step:** Onboarding now checks iCloud Sync availability first, right after Welcome, and asks you to enable it when available.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

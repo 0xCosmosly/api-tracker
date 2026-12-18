@@ -357,24 +357,32 @@ import AppKit
         precondition(!AppUpdater.isVersion("0.4.6", newerThan: "0.4.7"))
         precondition(!AppUpdater.isVersion("0.3.9", newerThan: "0.4.0"))
 
-        // ChangelogManager checks: first release entry, current/previous tagging, and selection.
+        // ChangelogManager checks: current release entry, previous entry, tagging, and selection.
         let changelog = ChangelogManager.shared
-        precondition(changelog.entries.count >= 1, "Changelog must include the built-in release entry")
-        guard let entry010 = changelog.entries.first(where: { $0.version == "0.1.0" }) else {
-            preconditionFailure("Built-in changelog missing 0.1.0")
+        precondition(changelog.entries.count >= 2, "Changelog must include the built-in release entries")
+        guard let entry011 = changelog.entries.first(where: { $0.version == "0.1.1" }),
+              let entry010 = changelog.entries.first(where: { $0.version == "0.1.0" }) else {
+            preconditionFailure("Built-in changelog missing 0.1.1 or 0.1.0")
         }
+        precondition(entry011.isCurrent(currentVersion: "0.1.1") == true)
+        precondition(entry011.isNewer(currentVersion: "0.1.0") == true)
+        precondition(!entry011.highlights.isEmpty, "0.1.1 highlights must not be empty")
+        precondition(!entry011.notes.isEmpty, "0.1.1 notes must not be empty")
+        precondition(entry010.isPrevious(currentVersion: "0.1.1") == true)
         precondition(entry010.isCurrent(currentVersion: "0.1.0") == true)
-        precondition(entry010.isPrevious(currentVersion: "0.1.0") == false)
         precondition(entry010.isNewer(currentVersion: "0.0.9") == true)
         precondition(!entry010.highlights.isEmpty, "0.1.0 highlights must not be empty")
         precondition(!entry010.notes.isEmpty, "0.1.0 notes must not be empty")
         precondition(!entry010.notes.contains("/Users/"), "Changelog must not contain personal paths")
         if let plistVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-            precondition(plistVersion == "0.1.0", "Info.plist version is \(plistVersion), expected 0.1.0")
+            precondition(plistVersion == "0.1.1", "Info.plist version is \(plistVersion), expected 0.1.1")
         }
         changelog.select(version: "0.1.0")
         precondition(changelog.selectedVersion == "0.1.0")
         precondition(changelog.selectedEntry?.version == "0.1.0")
+        changelog.select(version: "0.1.1")
+        precondition(changelog.selectedVersion == "0.1.1")
+        precondition(changelog.selectedEntry?.version == "0.1.1")
 
         print("Passed: ChangelogManager version history, current/previous tagging, and selection.")
         print("Passed: AppUpdater semver parsing, newer version detection, and release tagging.")
@@ -2688,12 +2696,12 @@ func updaterChecks() async throws {
     if let plistData = try? Data(contentsOf: URL(fileURLWithPath: "Resources/Info.plist")),
        let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
        let shipped = plist["CFBundleShortVersionString"] as? String {
-        precondition(shipped == "0.1.0", "Info.plist must ship 0.1.0, got \(shipped)")
-        precondition(plist["CFBundleVersion"] as? String == "100", "CFBundleVersion must be 100")
+        precondition(shipped == "0.1.1", "Info.plist must ship 0.1.1, got \(shipped)")
+        precondition(plist["CFBundleVersion"] as? String == "101", "CFBundleVersion must be 101")
     } else {
         preconditionFailure("Could not read Resources/Info.plist")
     }
-    precondition(localVersion == "0.1.0", "Expected the updater to report 0.1.0, got \(localVersion)")
+    precondition(localVersion == "0.1.1", "Expected the updater to report 0.1.1, got \(localVersion)")
 
     // A newer release must be detected, with the zip asset selected.
     setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v1.0.0", name: "API Tracker 1.0.0", zipSize: 2_200_000), at: "newer"), 1)
@@ -2707,9 +2715,9 @@ func updaterChecks() async throws {
     precondition(updater.isSemverNewerAvailable, "1.0.0 must report isSemverNewerAvailable")
 
     // The same version must not offer an update, even though an asset exists.
-    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.1.0", name: "API Tracker 0.1.0", zipSize: 2_100_000), at: "same"), 1)
+    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.1.1", name: "API Tracker 0.1.1", zipSize: 2_100_000), at: "same"), 1)
     let same = try await updater.fetchReleaseInfo()
-    precondition(same.version == "0.1.0")
+    precondition(same.version == "0.1.1")
     precondition(!AppUpdater.isVersion(same.version, newerThan: localVersion), "Same version must not be treated as an update")
     await updater.checkForUpdates(manual: false)
     precondition(!updater.updateAvailable, "Same version must not set updateAvailable")
@@ -2717,7 +2725,7 @@ func updaterChecks() async throws {
     precondition(updater.statusMessage.contains("Up to date"), "Expected Up to date status, got \(updater.statusMessage)")
 
     // An older release must never trigger a downgrade.
-    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.0.9", name: "API Tracker 0.0.9", zipSize: 2_073_811), at: "older"), 1)
+    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.1.0", name: "API Tracker 0.1.0", zipSize: 2_073_811), at: "older"), 1)
     let older = try await updater.fetchReleaseInfo()
     precondition(!AppUpdater.isVersion(older.version, newerThan: localVersion), "Older release must not be an update")
 

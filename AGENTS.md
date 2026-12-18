@@ -89,7 +89,7 @@ Harness Sync is a separate app. It handles syncing coding agent configs; it does
 ### 8. Settings & Onboarding Geometry
 - Settings window is 660×720 default (min 620×600), scrollable single column showing **General**, **iCloud Sync**, **Providers**, browser session, and custom provider sections together (no tab bar).
 - Onboarding window is 540×580.
-- Onboarding provider selections move to the top of the list, newest first, and Start at Login defaults to on.
+- Onboarding checks iCloud Sync availability first (after the welcome screen) and asks the user to enable it when available. Provider selections move to the top of the list, newest first, and Start at Login defaults to on.
 - Select Providers lists use `Balance.sortedByPopularity(_:)`; Sort Providers lives inside Monitored Providers.
 
 ### 9. Apple Silicon Only

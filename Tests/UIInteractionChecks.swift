@@ -736,6 +736,29 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
         UserDefaults.standard.set(false, forKey: ICloudSync.enabledKey)
         ICloudSync.shared.attach(app: app)
         precondition(ICloudSync.shared.isAvailable == true, "iCloud should be available in test environment with APITRACKER_ICLOUD_DIR")
+        // Folder usability checks must never create probe files in the monitored
+        // iCloud folder; doing that tripped the file monitor and spun at 100% CPU.
+        let usableFolder = FileManager.default.temporaryDirectory.appendingPathComponent("APITrackerUsable-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: usableFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: usableFolder) }
+        let beforeUsable = try FileManager.default.contentsOfDirectory(atPath: usableFolder.path)
+        precondition(ICloudSync.directoryIsUsable(usableFolder), "Writable folder should be usable for iCloud sync")
+        let afterUsable = try FileManager.default.contentsOfDirectory(atPath: usableFolder.path)
+        precondition(afterUsable == beforeUsable,
+                     "iCloud usability check must not write probe files into the monitored folder")
+        let missingSyncFolder = usableFolder.appendingPathComponent("API Tracker", isDirectory: true)
+        precondition(ICloudSync.directoryIsUsable(missingSyncFolder), "Writable parent should allow creating the sync folder")
+        let afterMissing = try FileManager.default.contentsOfDirectory(atPath: usableFolder.path)
+        precondition(afterMissing == beforeUsable,
+                     "iCloud usability check must not create the sync folder")
+        let readOnlyFolder = FileManager.default.temporaryDirectory.appendingPathComponent("APITrackerReadOnly-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: readOnlyFolder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyFolder.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyFolder.path)
+            try? FileManager.default.removeItem(at: readOnlyFolder)
+        }
+        precondition(!ICloudSync.directoryIsUsable(readOnlyFolder), "Read-only folder must not be treated as usable for iCloud sync")
         // Flip the engine flag directly so the test controls push/pull steps
         // instead of racing the async sync task started by setEnabled(true).
         ICloudSync.shared.isEnabled = true
