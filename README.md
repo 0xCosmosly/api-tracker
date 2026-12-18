@@ -2,7 +2,7 @@
 
 macOS menu bar app that tracks live AI credit balances, token burn rate, and runway across AI inference providers.
 
-<img src="docs/images/settings.png" width="600" alt="API Tracker Settings showing general preferences, iCloud sync, browser access, and monitored providers">
+<img src="docs/images/popovers_showcase.png" width="800" alt="API Tracker menu bar menu showing the Overview with three provider balances and the Fireworks detail view">
 
 ## What it does
 
