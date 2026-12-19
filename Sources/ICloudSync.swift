@@ -670,23 +670,36 @@ final class ICloudSync: ObservableObject {
                 .replacingOccurrences(of: "monthly", with: "month")
                 .replacingOccurrences(of: "Monthly", with: "Month")
         }
+        func windowSortMinutes(_ minutes: Int, label: String) -> Int {
+            if minutes > 0 { return minutes }
+            switch label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "5h": return 300
+            case "day": return 1440
+            case "week": return 10080
+            case "month": return 43200
+            default: return Int.max
+            }
+        }
         let order = ["claude", "codex", "antigravity", "cursor", "copilot", "mistral"]
         let providerLabels = Self.codexBarProviderDisplayLabels(fleet: fleet)
         var entries: [[String: Any]] = []
         for provider in latest.keys.sorted(by: { (order.firstIndex(of: $0) ?? 99, $0) < (order.firstIndex(of: $1) ?? 99, $1) }) {
             guard let snap = latest[provider] else { continue }
             let usage = snap["usage"] as? [String: Any] ?? [:]
-            var limits: [[String: Any]] = []
+            var limits: [(sortKey: Int, order: Int, payload: [String: Any])] = []
             var keys: [String] = []
             // `replacesLabel`: a named extra window that repeats a generic one
-            // (Antigravity's primary is its Gemini 5-hour quota) is merged into
-            // it, keeping the more descriptive name.
+            // (Antigravity's primary is its tightest quota) is merged into it,
+            // keeping the more descriptive name.
             func add(_ window: [String: Any]?, label: String, replacesLabel: Bool = false) {
                 guard let window, let used = window["usedPercent"] as? Double else { return }
                 let minutes = Int((window["windowMinutes"] as? NSNumber)?.doubleValue ?? 0)
                 let key = "\(minutes)|\((window["resetsAt"] as? NSNumber)?.doubleValue ?? 0)|\(used)"
                 if let existing = keys.firstIndex(of: key) {
-                    if replacesLabel { limits[existing]["label"] = label }
+                    if replacesLabel {
+                        limits[existing].payload["label"] = label
+                        limits[existing].sortKey = windowSortMinutes(minutes, label: label)
+                    }
                     return
                 }
                 var limit: [String: Any] = [
@@ -697,7 +710,7 @@ final class ICloudSync: ObservableObject {
                 if let resetsAt = (window["resetsAt"] as? NSNumber)?.doubleValue, resetsAt > 0 { limit["resetsAt"] = resetsAt }
                 if let reset = window["resetDescription"] as? String, !reset.isEmpty { limit["resetDescription"] = reset }
                 keys.append(key)
-                limits.append(limit)
+                limits.append((sortKey: windowSortMinutes(minutes, label: label), order: limits.count, payload: limit))
             }
             for (slot, fallback) in [("primary", "Limit"), ("secondary", "Limit 2"), ("tertiary", "Limit 3")] {
                 if let window = usage[slot] as? [String: Any] { add(window, label: windowLabel(window, fallback: fallback)) }
@@ -706,6 +719,11 @@ final class ICloudSync: ObservableObject {
                 add(extra["window"] as? [String: Any], label: shortTitle(extra["title"] as? String ?? "Limit"), replacesLabel: true)
             }
             guard !limits.isEmpty else { continue }
+            // Keep all subscriptions in ascending window order (5h · Day · Week · Month),
+            // matching OpenCode Go even when a provider puts its tightest window in `primary`.
+            let orderedLimits = limits
+                .sorted { ($0.sortKey, $0.order) < ($1.sortKey, $1.order) }
+                .map(\.payload)
             let meta = Self.codexBarProviderMeta(
                 for: provider,
                 displayLabel: providerLabels[provider]
@@ -715,7 +733,7 @@ final class ICloudSync: ObservableObject {
                 "name": meta.0,
                 "badge": meta.1,
                 "displayMode": showUsed ? "used" : "remaining",
-                "limits": limits,
+                "limits": orderedLimits,
                 "updatedAt": snap["fetchedAt"] as? Double ?? 0
             ]
             if let iconB64 = icon(provider) { entry["iconBase64"] = iconB64 }

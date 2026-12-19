@@ -651,6 +651,27 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
         let agLimits = rows[1]["limits"] as? [[String: Any]] ?? []
         precondition(agLimits.map { $0["label"] as? String } == ["5h", "Week"], "Repeated window must merge under its named title, got \(agLimits.map { $0["label"] ?? "" })")
 
+        // When a provider puts its tightest window (Week) in `primary` or returns
+        // slots out of order, limits must still render shortest-to-longest (5h · Week · Month).
+        let reversedFleet: [String: [String: Any]] = [
+            "snap-antigravity-week-first": ["provider": "antigravity", "fetchedAt": fleetNow,
+                                            "usage": ["primary": ["usedPercent": 92.7, "windowMinutes": 10080, "resetsAt": fleetNow + 9000],
+                                                      "extraRateWindows": [
+                                                          ["title": "Gemini 5-hour", "window": ["usedPercent": 0.0, "windowMinutes": 300, "resetsAt": fleetNow + 100]],
+                                                          ["title": "Gemini weekly", "window": ["usedPercent": 92.7, "windowMinutes": 10080, "resetsAt": fleetNow + 9000]]]]],
+            "snap-custom-order": ["provider": "customsub", "displayLabel": "Custom Sub", "fetchedAt": fleetNow,
+                                  "usage": ["primary": ["usedPercent": 36.0, "windowMinutes": 43200, "resetsAt": fleetNow + 3000],
+                                            "secondary": ["usedPercent": 1.0, "windowMinutes": 300, "resetsAt": fleetNow + 1000],
+                                            "tertiary": ["usedPercent": 72.0, "windowMinutes": 10080, "resetsAt": fleetNow + 2000]]]
+        ]
+        let reversedRows = ICloudSync.codexBarProviderEntries(fleet: reversedFleet, showUsed: false, now: fleetNow)
+        let agOrdered = (reversedRows.first(where: { $0["provider"] as? String == "antigravity" })?["limits"] as? [[String: Any]] ?? [])
+            .compactMap { $0["label"] as? String }
+        precondition(agOrdered == ["5h", "Week"], "Antigravity must order 5h before Week even when Week is primary, got \(agOrdered)")
+        let customOrdered = (reversedRows.first(where: { $0["provider"] as? String == "customsub" })?["limits"] as? [[String: Any]] ?? [])
+            .compactMap { $0["label"] as? String }
+        precondition(customOrdered == ["5h", "Week", "Month"], "All subscriptions must order 5h, Week, Month, got \(customOrdered)")
+
         // Providers added by newer CodexBar releases must appear automatically with
         // CodexBar's own display label and every quota window, without a API Tracker update.
         let newProviderFleet: [String: [String: Any]] = [
