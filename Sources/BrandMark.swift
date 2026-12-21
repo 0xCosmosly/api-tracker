@@ -24,12 +24,6 @@ import AppKit
         )
         context.strokePath()
 
-        // Short indicator mark at the open end of the gauge.
-        context.setLineWidth(1.85)
-        context.move(to: CGPoint(x: 14.4, y: 7.4))
-        context.addLine(to: CGPoint(x: 13.4, y: 5.4))
-        context.strokePath()
-
         drawSparkle(in: context, center: center, radius: 3.1, inner: 0.75)
         context.restoreGState()
     }

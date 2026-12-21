@@ -173,6 +173,19 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
 
         let reps = BrandMark.image().representations.compactMap { $0 as? NSBitmapImageRep }
         precondition(reps.map(\.pixelsWide) == [18, 36, 54] && BrandMark.image().isTemplate)
+        // The brand mark must stay a clean symmetric arch: guard against stray
+        // one-sided pixels at the open ends (e.g. the old right-side tick).
+        if let retinaMark = reps.last {
+            var asymmetricPixels = 0
+            for y in 0..<retinaMark.pixelsHigh {
+                for x in 0..<retinaMark.pixelsWide / 2 {
+                    let left = retinaMark.colorAt(x: x, y: y)!.alphaComponent
+                    let right = retinaMark.colorAt(x: retinaMark.pixelsWide - 1 - x, y: y)!.alphaComponent
+                    if abs(left - right) > 0.25 { asymmetricPixels += 1 }
+                }
+            }
+            precondition(asymmetricPixels == 0, "Brand mark must stay a symmetric arch, found \(asymmetricPixels) asymmetric pixel pairs")
+        }
         for (provider, rep) in [("mark", reps[0])] + ["overview", "vertex", "fireworks", "crowbot", "aistudio", "cerebras", "refuseless", "lutheos"].flatMap({ id in ProviderIcon.image(id).representations.compactMap { rep in (id, rep as! NSBitmapImageRep) } }) {
             var xs: [Int] = [], ys: [Int] = []
             for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide {
