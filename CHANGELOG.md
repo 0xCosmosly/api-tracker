@@ -2,6 +2,11 @@
 
 All notable changes to **API Tracker** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Self-refreshing iPhone widget:** The Scriptable widget now fetches its snapshot from the Mac's optional network feed on each background refresh instead of waiting for fresh iCloud files, so it stays current without opening the Scriptable app. The feed address is baked into the installed widget script and refreshed whenever it changes.
+
 ## [0.1.1] - 2026-12-17
 
 ### Fixed

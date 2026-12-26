@@ -15,8 +15,12 @@ final class WidgetFeed {
     static let urlKey = "APITrackerWidgetFeedURL"
 
     static var publicURL: String? {
-        let url = UserDefaults.standard.string(forKey: urlKey)?.trimmingCharacters(in: .whitespaces)
-        return (url?.isEmpty == false) ? url : nil
+        let raw = UserDefaults.standard.string(forKey: urlKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else { return nil }
+        return raw
     }
 
     private var listener: NWListener?

@@ -761,6 +761,21 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
                      "Large widget bars must match card inner width")
         precondition(!widgetScript.contains("barWidth: rowWidth - (dense ? 12 : 16)"),
                      "Dense large widget bars must not overflow card padding")
+        precondition(widgetScript.contains("const DEFAULT_FEED_URL = \"\""),
+                     "Widget without a configured feed must leave the baked feed URL blank")
+        precondition(widgetScript.contains("widget.refreshAfterDate = nextRefresh"),
+                     "Widget must ask iOS to refresh periodically on its own")
+        let fedWidgetScript = ScriptableWidgetTemplate.scriptSource(feedURL: " https://example.test/apitracker ")
+        precondition(fedWidgetScript.contains("const DEFAULT_FEED_URL = \"https://example.test/apitracker\""),
+                     "Widget source must bake in the Mac's configured snapshot feed URL")
+        precondition(!fedWidgetScript.contains(ScriptableWidgetTemplate.feedURLPlaceholder),
+                     "Widget source must replace the feed URL placeholder")
+        let invalidFeedScript = ScriptableWidgetTemplate.scriptSource(feedURL: "javascript:alert(1)")
+        precondition(invalidFeedScript.contains("const DEFAULT_FEED_URL = \"\""),
+                     "Widget source must reject non-HTTP feed URLs")
+        let quotedFeedScript = ScriptableWidgetTemplate.scriptSource(feedURL: "https://example.test/a\"b")
+        precondition(quotedFeedScript.contains("const DEFAULT_FEED_URL = \"https://example.test/a\\\"b\""),
+                     "Widget source must JSON-escape the baked feed URL")
 
         // Test iCloud Sync: availability, push, pull & merge, session vault sync, status badges
         var cleanedRemoved = UserDefaults.standard.stringArray(forKey: "RemovedProviders") ?? []
