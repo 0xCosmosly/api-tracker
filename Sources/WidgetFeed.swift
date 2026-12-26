@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 
 /// Serves the widget snapshot over plain HTTP on this Mac's loopback address,
 /// so a private tunnel (for example `tailscale serve`) can hand it to the
@@ -62,6 +63,9 @@ final class WidgetFeed {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, _, _ in
             guard let self else { connection.cancel(); return }
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let lines = request.split(separator: "\r\n", omittingEmptySubsequences: false).map(String.init)
+            let agent = lines.first { $0.lowercased().hasPrefix("user-agent:") } ?? ""
+            os_log("APITracker widget feed: %{public}@ %{public}@", lines.first ?? "", agent)
             let response: Data
             if request.hasPrefix("GET "), let body = self.newestSnapshot() {
                 response = Self.httpResponse(status: "200 OK", body: body)
