@@ -769,6 +769,10 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
                      "Widget must offer a compact in-place refresh control so a tap updates it without opening Scriptable")
         precondition(!widgetScript.contains("addRefreshButton"),
                      "Widget must not use the oversized native refresh button")
+        precondition(widgetScript.contains("if (!balances || balances.length === 0)"),
+                     "Widget must fall back to balances.json when a snapshot arrives with an empty balances array")
+        precondition(widgetScript.contains("const feedHasBalances = !!(feed && !Array.isArray(feed) && Array.isArray(feed.balances) && feed.balances.length > 0)"),
+                     "Widget must still consult iCloud snapshots if the feed snapshot has no balances")
         let fedWidgetScript = ScriptableWidgetTemplate.scriptSource(feedURL: " https://example.test/apitracker ")
         precondition(fedWidgetScript.contains("const DEFAULT_FEED_URL = \"https://example.test/apitracker\""),
                      "Widget source must bake in the Mac's configured snapshot feed URL")

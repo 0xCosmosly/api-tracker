@@ -1317,7 +1317,9 @@ final class ICloudSync: ObservableObject {
                 }
                 if isScriptableSyncEnabled {
                     installScriptableTemplateIfNeeded()
+                    let containerSnapshotURL = base.appendingPathComponent("api_tracker_snapshot.json")
                     let previousSnapshot = scriptableSnapshotURL.flatMap { try? Data(contentsOf: $0) }
+                        ?? (try? Data(contentsOf: containerSnapshotURL))
                     if let scriptableData = generateScriptablePayload(balances: app.activeBalances, activeBalances: app.activeBalances, existingSnapshot: previousSnapshot) {
                         if let scriptableURL = scriptableSnapshotURL {
                             let existingScriptable = try? Data(contentsOf: scriptableURL)
@@ -1330,7 +1332,6 @@ final class ICloudSync: ObservableObject {
                                 try? scriptableData.write(to: scriptableURL, options: [])
                             }
                         }
-                        let containerSnapshotURL = base.appendingPathComponent("api_tracker_snapshot.json")
                         let existingContainer = try? Data(contentsOf: containerSnapshotURL)
                         if existingContainer != scriptableData {
                             try? scriptableData.write(to: containerSnapshotURL, options: .atomic)
