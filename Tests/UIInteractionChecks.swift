@@ -765,7 +765,7 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
                      "Widget without a configured feed must leave the baked feed URL blank")
         precondition(widgetScript.contains("widget.refreshAfterDate = nextRefresh"),
                      "Widget must ask iOS to refresh periodically on its own")
-        precondition(widgetScript.contains("refresh.setAction(\"Refresh\", { id: \"refresh\" })"),
+        precondition(widgetScript.contains("top.setAction(\"Refresh\", { id: \"refresh\" })"),
                      "Widget must offer a compact in-place refresh control so a tap updates it without opening Scriptable")
         precondition(!widgetScript.contains("addRefreshButton"),
                      "Widget must not use the oversized native refresh button")
