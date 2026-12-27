@@ -440,10 +440,7 @@ final class ICloudSync: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let scriptPath = dir.appendingPathComponent("API Tracker.js")
         let existing = try? String(contentsOf: scriptPath, encoding: .utf8)
-        let template = ScriptableWidgetTemplate.scriptSource(
-            feedURL: WidgetFeed.publicURL,
-            publicFeedURL: WidgetFeed.publicFeedURL
-        )
+        let template = ScriptableWidgetTemplate.scriptSource(feedURL: WidgetFeed.publicURL)
         // Refresh whenever the installed copy diverges from the embedded
         // template, so JS fixes reach devices that already have the script.
         // User edits to the Scriptable copy are overwritten; the template is
