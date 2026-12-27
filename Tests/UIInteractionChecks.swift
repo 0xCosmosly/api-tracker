@@ -771,8 +771,23 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
                      "Widget must not use the oversized native refresh button")
         precondition(widgetScript.contains("if (!balances || balances.length === 0)"),
                      "Widget must fall back to balances.json when a snapshot arrives with an empty balances array")
-        precondition(widgetScript.contains("const feedHasBalances = !!(feed && !Array.isArray(feed) && Array.isArray(feed.balances) && feed.balances.length > 0)"),
-                     "Widget must still consult iCloud snapshots if the feed snapshot has no balances")
+        precondition(widgetScript.contains("const snap1HasBalances = !!(snap1 && !Array.isArray(snap1) && Array.isArray(snap1.balances) && snap1.balances.length > 0)"),
+                     "Widget must read the local Scriptable container snapshot first with zero network wait when valid")
+        precondition(widgetScript.contains("const feed = snap1HasBalances ? null : await fetchFeed()"),
+                     "Widget must skip network fetch when the local Scriptable snapshot has balances")
+        // Verify generated Scriptable payload is minimal and strips emails/identifiers
+        let sampleBal = Balance(id: "heimdallm", name: "Heimdallm", baseline: 5.0, remaining: 1.5, updated: Date(), account: "user@example.com", live: true)
+        if let samplePayloadData = ICloudSync.shared.generateScriptablePayload(balances: [sampleBal], activeBalances: [sampleBal], existingSnapshot: nil),
+           let sampleText = String(data: samplePayloadData, encoding: .utf8) {
+            precondition(!sampleText.contains("@"), "Scriptable snapshot must not contain '@' or email addresses")
+            precondition(!sampleText.contains("\"account\""), "Scriptable snapshot must omit account field")
+            precondition(!sampleText.contains("\"sourceDevice\""), "Scriptable snapshot must omit sourceDevice field")
+            precondition(!sampleText.contains("\"userActiveAt\""), "Scriptable snapshot must omit userActiveAt field")
+            precondition(!sampleText.contains("\"feedURL\""), "Scriptable snapshot must omit feedURL field")
+            precondition(!sampleText.contains("\"codexbar\""), "Scriptable snapshot must omit legacy codexbar object")
+        } else {
+            preconditionFailure("generateScriptablePayload must return valid UTF-8 JSON")
+        }
         let fedWidgetScript = ScriptableWidgetTemplate.scriptSource(feedURL: " https://example.test/apitracker ")
         precondition(fedWidgetScript.contains("const DEFAULT_FEED_URL = \"https://example.test/apitracker\""),
                      "Widget source must bake in the Mac's configured snapshot feed URL")

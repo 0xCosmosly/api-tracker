@@ -422,17 +422,12 @@ final class ICloudSync: ObservableObject {
         func stripped(_ snap: [String: Any]) -> [String: Any] {
             var s = snap
             s.removeValue(forKey: "balancesUpdatedAt")
-            if var cb = s["codexbar"] as? [String: Any] {
-                cb.removeValue(forKey: "writtenAt")
-                cb.removeValue(forKey: "userActiveAt")
-                s["codexbar"] = cb
-            }
             return s
         }
         if !NSDictionary(dictionary: stripped(old)).isEqual(to: stripped(fresh)) { return true }
-        let oldWritten = (old["codexbar"] as? [String: Any])?["writtenAt"] as? Double ?? 0
-        let newWritten = (fresh["codexbar"] as? [String: Any])?["writtenAt"] as? Double ?? 0
-        return newWritten - oldWritten >= 10 * 60
+        let oldAt = old["balancesUpdatedAt"] as? Double ?? 0
+        let newAt = fresh["balancesUpdatedAt"] as? Double ?? 0
+        return newAt - oldAt >= 10 * 60
     }
 
     func installScriptableTemplateIfNeeded() {
@@ -866,16 +861,20 @@ final class ICloudSync: ObservableObject {
     }
 
     func generateScriptablePayload(balances: [Balance], activeBalances: [Balance] = [], existingSnapshot: Data? = nil) -> Data? {
+        func sanitizedString(_ value: String) -> String? {
+            value.contains("@") ? nil : value
+        }
+
         var payload: [String: Any] = [:]
         var serializedBalances: [[String: Any]] = []
         for b in balances {
+            guard let id = sanitizedString(b.id), let name = sanitizedString(b.name) else { continue }
             var item: [String: Any] = [
-                "id": b.id,
-                "name": b.name,
+                "id": id,
+                "name": name,
                 "baseline": b.baseline,
                 "remaining": b.remaining,
-                "live": b.live,
-                "account": b.account
+                "live": b.live
             ]
             if let r = b.runwayDays {
                 item["runwayDays"] = r
@@ -900,7 +899,6 @@ final class ICloudSync: ObservableObject {
         let now = Date().timeIntervalSinceReferenceDate
         let oldPayload = existingSnapshot
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let oldCodexBar = oldPayload?["codexbar"] as? [String: Any]
 
         // An empty list (balances not loaded yet, a sync merge in flight, or
         // another Mac mid-update) would blank the widget's API Tracker row.
@@ -908,7 +906,18 @@ final class ICloudSync: ObservableObject {
         if serializedBalances.isEmpty,
            let oldBalances = oldPayload?["balances"] as? [[String: Any]], !oldBalances.isEmpty,
            let oldAt = oldPayload?["balancesUpdatedAt"] as? Double, now - oldAt < 6 * 3600 {
-            payload["balances"] = oldBalances
+            let balanceKeys = ["id", "name", "baseline", "remaining", "live", "runwayDays", "runwayHours", "tokensPerDay", "iconBase64", "badge", "disabled"]
+            payload["balances"] = oldBalances.map { entry in
+                var cleaned: [String: Any] = [:]
+                for key in balanceKeys {
+                    if let s = entry[key] as? String {
+                        if let clean = sanitizedString(s) { cleaned[key] = clean }
+                    } else if let n = entry[key] as? NSNumber {
+                        cleaned[key] = n
+                    }
+                }
+                return cleaned
+            }
             payload["balancesUpdatedAt"] = oldAt
         } else {
             payload["balances"] = serializedBalances
@@ -925,55 +934,41 @@ final class ICloudSync: ObservableObject {
         }
 
         // Every enabled CodexBar provider with each of its limits, for per-provider rows.
-        // Always write an array (even empty) so the widget can distinguish an
-        // authoritative "no enabled providers" from an older snapshot that simply
-        // predates this field.
-        payload["codexbarProviders"] = Self.codexBarWidgetProviders(
+        // Strip any unexpected fields or strings containing "@".
+        let providerKeys = ["provider", "name", "badge", "displayMode", "iconBase64", "updatedAt"]
+        let limitKeys = ["label", "usedPercent", "remainingPercent", "resetDescription", "resetsAt"]
+        let rawProviders = Self.codexBarWidgetProviders(
             current: readCodexBarProviders(),
             previous: oldPayload?["codexbarProviders"] as? [[String: Any]],
             now: now,
             isEnabled: isCodexBarProviderEnabled
         )
-
-        if var codexbar = readCodexBarSnapshot() {
-            // Several Macs can run CodexBar with different menu bar providers and
-            // all write this one iCloud-synced snapshot. Mirror the Mac the user
-            // is actually using: tag each entry with its device and the time of
-            // that Mac's last keyboard/mouse input, and yield to another Mac's
-            // recent entry when that Mac was used more recently than this one.
-            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            let userActiveAt = ((now - idle) / 60).rounded(.down) * 60
-            codexbar["sourceDevice"] = deviceId
-            codexbar["userActiveAt"] = userActiveAt
-            codexbar["writtenAt"] = (now / 60).rounded(.down) * 60
-            if let old = oldCodexBar,
-               isCodexBarProviderEnabled(old),
-               let oldDevice = old["sourceDevice"] as? String, oldDevice != deviceId,
-               let oldActiveAt = old["userActiveAt"] as? Double, oldActiveAt > userActiveAt,
-               let oldWrittenAt = old["writtenAt"] as? Double, now - oldWrittenAt < 15 * 60 {
-                payload["codexbar"] = old
-            } else {
-                payload["codexbar"] = codexbar
+        payload["codexbarProviders"] = rawProviders.map { entry in
+            var cleaned: [String: Any] = [:]
+            for key in providerKeys {
+                if let s = entry[key] as? String {
+                    if let clean = sanitizedString(s) { cleaned[key] = clean }
+                } else if let n = entry[key] as? NSNumber {
+                    cleaned[key] = n
+                }
             }
-        } else if let old = oldCodexBar,
-                  isCodexBarProviderEnabled(old),
-                  let updatedAt = old["updatedAt"] as? Double,
-                  // updatedAt is seconds since the Apple reference date. Keep the last
-                  // good CodexBar entry (possibly written by another Mac, or while
-                  // CodexBar was restarting) instead of making the widget row vanish.
-                  now - updatedAt < 6 * 3600 {
-            payload["codexbar"] = old
+            if let limits = entry["limits"] as? [[String: Any]] {
+                cleaned["limits"] = limits.map { limit in
+                    var l: [String: Any] = [:]
+                    for key in limitKeys {
+                        if let s = limit[key] as? String {
+                            if let clean = sanitizedString(s) { l[key] = clean }
+                        } else if let n = limit[key] as? NSNumber {
+                            l[key] = n
+                        }
+                    }
+                    return l
+                }
+            }
+            return cleaned
         }
 
-        // Where the widget can fetch fresh data over the network. Read from
-        // the snapshot on the phone and remembered there.
-        if let feedURL = WidgetFeed.publicURL {
-            payload["feedURL"] = feedURL
-        } else if let oldFeed = oldPayload?["feedURL"] as? String {
-            payload["feedURL"] = oldFeed
-        }
-
-        return try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+        return try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
     }
 
     func checkAvailability() -> Bool {
@@ -1324,12 +1319,9 @@ final class ICloudSync: ObservableObject {
                         if let scriptableURL = scriptableSnapshotURL {
                             let existingScriptable = try? Data(contentsOf: scriptableURL)
                             if Self.scriptableSnapshotNeedsWrite(existing: existingScriptable, new: scriptableData) {
-                                // In place, not atomic: a temp-file rename in the
-                                // iCloud-synced Scriptable directory transiently
-                                // removes the snapshot mid-sync, making the widget
-                                // lose its data file. The loader falls back to the
-                                // iCloud Drive copy on a partial read.
-                                try? scriptableData.write(to: scriptableURL, options: [])
+                                // Atomic write so the widget never reads a
+                                // partial or truncated JSON file mid-update.
+                                try? scriptableData.write(to: scriptableURL, options: .atomic)
                             }
                         }
                         let existingContainer = try? Data(contentsOf: containerSnapshotURL)
