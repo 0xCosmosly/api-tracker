@@ -775,6 +775,57 @@ final class ShadowDynamicProtocol: URLProtocol, @unchecked Sendable {
                      "Widget must read the local Scriptable container snapshot first with zero network wait when valid")
         precondition(widgetScript.contains("const feed = snap1HasBalances ? null : await fetchFeed()"),
                      "Widget must skip network fetch when the local Scriptable snapshot has balances")
+        precondition(widgetScript.contains("req.timeoutInterval = 8"),
+                     "Widget must preserve the prior 8s private feed timeout when falling back to network fetch")
+        precondition(widgetScript.contains("console.log(`Feed fetch failed: ${e}`)"),
+                     "Widget must preserve prior private feed error logging")
+        // Verify Scriptable iCloud snapshot is default-off unless explicitly opted in
+        let previousScriptableOptIn = UserDefaults.standard.object(forKey: ICloudSync.scriptableEnabledKey)
+        UserDefaults.standard.removeObject(forKey: ICloudSync.scriptableEnabledKey)
+        let defaultSync = ICloudSync()
+        precondition(defaultSync.isScriptableSyncEnabled == false,
+                     "Scriptable iCloud snapshot sync must default to off when unset")
+        // Verify missing and unwritable Scriptable containers fail gracefully
+        let originalScriptableDir = ProcessInfo.processInfo.environment["APITRACKER_SCRIPTABLE_DIR"]
+        defer {
+            if let previousScriptableOptIn {
+                UserDefaults.standard.set(previousScriptableOptIn, forKey: ICloudSync.scriptableEnabledKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ICloudSync.scriptableEnabledKey)
+            }
+            if let originalScriptableDir {
+                setenv("APITRACKER_SCRIPTABLE_DIR", originalScriptableDir, 1)
+            } else {
+                unsetenv("APITRACKER_SCRIPTABLE_DIR")
+            }
+        }
+        let scriptableTestRoot = FileManager.default.temporaryDirectory.appendingPathComponent("APITrackerScriptable-" + UUID().uuidString)
+        let readOnlyScriptableDir = scriptableTestRoot.appendingPathComponent("readonly", isDirectory: true)
+        try FileManager.default.createDirectory(at: readOnlyScriptableDir, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyScriptableDir.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyScriptableDir.path)
+            try? FileManager.default.removeItem(at: scriptableTestRoot)
+        }
+        setenv("APITRACKER_SCRIPTABLE_DIR", readOnlyScriptableDir.path, 1)
+        defaultSync.installScriptableTemplateIfNeeded()
+        precondition(!FileManager.default.fileExists(atPath: readOnlyScriptableDir.appendingPathComponent("API Tracker.js").path),
+                     "Unwritable Scriptable container must fail gracefully without writing files")
+        let genericOptInDir = scriptableTestRoot.appendingPathComponent("custom-scriptable", isDirectory: true)
+        try FileManager.default.createDirectory(at: genericOptInDir, withIntermediateDirectories: true)
+        setenv("APITRACKER_SCRIPTABLE_DIR", genericOptInDir.path, 1)
+        UserDefaults.standard.set(true, forKey: ICloudSync.scriptableEnabledKey)
+        let optedInSync = ICloudSync()
+        precondition(optedInSync.isScriptableSyncEnabled == true,
+                     "Explicit Scriptable opt-in must be preserved")
+        optedInSync.installScriptableTemplateIfNeeded()
+        precondition(FileManager.default.fileExists(atPath: genericOptInDir.appendingPathComponent("API Tracker.js").path),
+                     "Opted-in generic Scriptable container should receive API Tracker.js")
+        if let originalScriptableDir {
+            setenv("APITRACKER_SCRIPTABLE_DIR", originalScriptableDir, 1)
+        } else {
+            unsetenv("APITRACKER_SCRIPTABLE_DIR")
+        }
         // Verify generated Scriptable payload is minimal and strips emails/identifiers
         let sampleBal = Balance(id: "heimdallm", name: "Heimdallm", baseline: 5.0, remaining: 1.5, updated: Date(), account: "user@example.com", live: true)
         if let samplePayloadData = ICloudSync.shared.generateScriptablePayload(balances: [sampleBal], activeBalances: [sampleBal], existingSnapshot: nil),

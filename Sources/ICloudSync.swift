@@ -338,11 +338,7 @@ final class ICloudSync: ObservableObject {
 
     init() {
         self.isEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
-        if UserDefaults.standard.object(forKey: Self.scriptableEnabledKey) == nil {
-            self.isScriptableSyncEnabled = true
-        } else {
-            self.isScriptableSyncEnabled = UserDefaults.standard.bool(forKey: Self.scriptableEnabledKey)
-        }
+        self.isScriptableSyncEnabled = UserDefaults.standard.bool(forKey: Self.scriptableEnabledKey)
         if let ts = UserDefaults.standard.object(forKey: Self.lastSyncKey) as? Date {
             self.lastSyncDate = ts
         }
@@ -431,7 +427,7 @@ final class ICloudSync: ObservableObject {
     }
 
     func installScriptableTemplateIfNeeded() {
-        guard let dir = scriptableDocumentsDirectoryURL else { return }
+        guard let dir = scriptableDocumentsDirectoryURL, Self.directoryIsUsable(dir) else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let scriptPath = dir.appendingPathComponent("API Tracker.js")
         let existing = try? String(contentsOf: scriptPath, encoding: .utf8)
@@ -1316,7 +1312,8 @@ final class ICloudSync: ObservableObject {
                     let previousSnapshot = scriptableSnapshotURL.flatMap { try? Data(contentsOf: $0) }
                         ?? (try? Data(contentsOf: containerSnapshotURL))
                     if let scriptableData = generateScriptablePayload(balances: app.activeBalances, activeBalances: app.activeBalances, existingSnapshot: previousSnapshot) {
-                        if let scriptableURL = scriptableSnapshotURL {
+                        if let scriptableURL = scriptableSnapshotURL,
+                           Self.directoryIsUsable(scriptableURL.deletingLastPathComponent()) {
                             let existingScriptable = try? Data(contentsOf: scriptableURL)
                             if Self.scriptableSnapshotNeedsWrite(existing: existingScriptable, new: scriptableData) {
                                 // Atomic write so the widget never reads a
