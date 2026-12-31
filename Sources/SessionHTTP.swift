@@ -357,11 +357,16 @@ struct AIStudioProvider: BalanceProvider {
             cookies = await http.cookies
         }
         guard !cookies.isEmpty else { throw ConnectorError.message("No signed-in Google AI Studio session was found in Brave.") }
-        
+
+        var apiKey = GoogleWebClientKeys.resolvedAIStudio()
+        if apiKey.isEmpty {
+            apiKey = try await Self.discoverClientKey(http: http)
+        }
+
         // 1. Check Google AI Studio loaded credits / benefits (GetGdpProfileAndBenefits)
         let gdpEndpoint = URL(string: "https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService/GetGdpProfileAndBenefits")!
         if let (gdpData, gdpResponse) = try? await Self.requestRefreshingGoogleSession(
-            http: http, url: gdpEndpoint, body: Data("[]".utf8), cookies: cookies
+            http: http, url: gdpEndpoint, body: Data("[]".utf8), cookies: cookies, apiKey: &apiKey
         ), gdpResponse.statusCode == 200,
            let gdpPayload = try? JSONSerialization.jsonObject(with: gdpData) as? [Any],
            gdpPayload.count > 2, let grants = gdpPayload[2] as? [[Any]], !grants.isEmpty {
@@ -426,7 +431,7 @@ struct AIStudioProvider: BalanceProvider {
         
         let importedEndpoint = URL(string: "https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService/ListImportedProjects")!
         let (importedData, importedResponse) = try await Self.requestRefreshingGoogleSession(
-            http: http, url: importedEndpoint, body: Data("[]".utf8), cookies: cookies
+            http: http, url: importedEndpoint, body: Data("[]".utf8), cookies: cookies, apiKey: &apiKey
         )
         if importedResponse.statusCode == 200,
            let importedPayload = try? JSONSerialization.jsonObject(with: importedData) as? [Any],
@@ -441,7 +446,7 @@ struct AIStudioProvider: BalanceProvider {
         let listEndpoint = URL(string: "https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService/ListCloudProjects")!
         let listBody = try JSONSerialization.data(withJSONObject: [NSNull(), NSNull(), NSNull(), 1, NSNull(), NSNull()])
         let (projectsData, projectsResponse) = try await Self.requestRefreshingGoogleSession(
-            http: http, url: listEndpoint, body: listBody, cookies: cookies
+            http: http, url: listEndpoint, body: listBody, cookies: cookies, apiKey: &apiKey
         )
         if projectsResponse.statusCode == 200,
            let projectsPayload = try? JSONSerialization.jsonObject(with: projectsData) as? [Any],
@@ -463,7 +468,7 @@ struct AIStudioProvider: BalanceProvider {
         for proj in candidateProjects {
             let body = try JSONSerialization.data(withJSONObject: [proj])
             let (spendData, spendResponse) = try await Self.requestRefreshingGoogleSession(
-                http: http, url: endpoint, body: body, cookies: cookies
+                http: http, url: endpoint, body: body, cookies: cookies, apiKey: &apiKey
             )
             guard spendResponse.statusCode == 200,
                   let record = try? JSONSerialization.jsonObject(with: spendData) as? [Any],
@@ -509,33 +514,75 @@ struct AIStudioProvider: BalanceProvider {
         return finalReading
     }
 
+    static func clientKey(in html: String) throws -> String {
+        let range = NSRange(html.startIndex..., in: html)
+        // Prefer explicitly labeled API key fields from AI Studio's bootstrap payload.
+        let named = try NSRegularExpression(pattern: #"["'](?:apiKey|API_KEY|api_key)["']\s*:\s*["'](AIza[0-9A-Za-z_-]{35})["']"#)
+        let namedKeys = Set(named.matches(in: html, range: range).compactMap {
+            Range($0.range(at: 1), in: html).map { String(html[$0]) }
+        })
+        if namedKeys.count == 1, let key = namedKeys.first {
+            return key
+        }
+        // Fallback only when the page exposes a single unambiguous client key.
+        let generic = try NSRegularExpression(pattern: #"AIza[0-9A-Za-z_-]{35}"#)
+        let genericKeys = Set(generic.matches(in: html, range: range).compactMap {
+            Range($0.range, in: html).map { String(html[$0]) }
+        })
+        guard genericKeys.count == 1, let key = genericKeys.first else {
+            throw ConnectorError.message("Google AI Studio's web client key could not be resolved safely. Sign in to AI Studio in your browser and reconnect, or set \(GoogleWebClientKeys.aiStudioDefaultsKey) in defaults.")
+        }
+        return key
+    }
+
+    static func discoverClientKey(http: SessionHTTP) async throws -> String {
+        guard let page = URL(string: "https://aistudio.google.com/") else {
+            throw ConnectorError.message("Could not build Google AI Studio URL to resolve its web client key.")
+        }
+        let (htmlData, pageResponse) = try await http.request(url: page, headers: ["Accept": "text/html,application/xhtml+xml"])
+        guard pageResponse.statusCode == 200,
+              let html = String(data: htmlData, encoding: .utf8) else {
+            throw ConnectorError.message("Could not load Google AI Studio (HTTP \(pageResponse.statusCode)) to resolve its web client key. Sign in to AI Studio in your browser and reconnect.")
+        }
+        let key = try clientKey(in: html)
+        GoogleWebClientKeys.saveAIStudio(key)
+        return key
+    }
+
     /// Google session cookies can remain present after the browser has rotated
-    /// or expired them. Retry one unauthorized RPC with a fresh Brave snapshot.
+    /// or expired them. Retry one unauthorized RPC with a fresh Brave snapshot,
+    /// and rediscover the web client key once if Google rejects it.
     private static func requestRefreshingGoogleSession(
         http: SessionHTTP,
         url: URL,
         body: Data,
-        cookies: [StoredCookie]
+        cookies: [StoredCookie],
+        apiKey: inout String
     ) async throws -> (Data, HTTPURLResponse) {
         var activeCookies = cookies
-        var headers = rpcHeaders(cookies: activeCookies)
+        var headers = rpcHeaders(cookies: activeCookies, apiKey: apiKey)
         var (data, response) = try await http.request(url: url, body: body, headers: headers)
+        if response.statusCode == 400, let discovered = try? await discoverClientKey(http: http), discovered != apiKey {
+            apiKey = discovered
+            headers = rpcHeaders(cookies: activeCookies, apiKey: apiKey)
+            (data, response) = try await http.request(url: url, body: body, headers: headers)
+        }
         guard response.statusCode == 401 || response.statusCode == 403 else { return (data, response) }
 
         try? await http.reloadCookiesFromBrave(interactive: false)
         activeCookies = await http.cookies
         guard !activeCookies.isEmpty else { return (data, response) }
-        headers = rpcHeaders(cookies: activeCookies)
+        headers = rpcHeaders(cookies: activeCookies, apiKey: apiKey)
         (data, response) = try await http.request(url: url, body: body, headers: headers)
         return (data, response)
     }
 
-    private static func rpcHeaders(cookies: [StoredCookie]) -> [String:String] {
+    private static func rpcHeaders(cookies: [StoredCookie], apiKey: String) -> [String:String] {
         var headers: [String: String] = [
             "Accept": "application/json",
             "Content-Type": "application/json+protobuf",
             "X-Origin": "https://aistudio.google.com",
-            "X-Goog-Api-Key": GoogleWebClientKeys.resolvedAIStudio(),
+            "X-Goog-Api-Key": apiKey,
             "X-Goog-AuthUser": "0",
             "X-User-Agent": "grpc-web-javascript/0.1"
         ]

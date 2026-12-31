@@ -1,34 +1,35 @@
 import Foundation
 
-/// Public "consumer" keys that Google ships inside its own web front ends.
+/// Runtime storage and overrides for Google's public web-client identifiers.
 ///
-/// These are **not** user credentials and not secrets: every visitor to
-/// console.cloud.google.com and aistudio.google.com receives the same values, they
-/// identify the browser client rather than an account, and they grant no billing or
-/// data access on their own. Account access still comes from the user's own session
-/// cookies, which never leave the macOS Keychain.
-///
-/// They are centralised here (rather than inline at the call sites) so a release
-/// audit can see exactly which third-party identifiers the app ships, and so they
-/// can be overridden without a rebuild if Google rotates them.
+/// No API-key-shaped literals are committed in this repository. Both keys are
+/// discovered at runtime from Google's own signed-in web pages
+/// (`console.cloud.google.com` and `aistudio.google.com`), cached in
+/// `UserDefaults`, and can also be overridden explicitly via those same keys
+/// without rebuilding the app.
 enum GoogleWebClientKeys {
-    /// cloudconsole-pa.clients6.google.com billing GraphQL client.
-    static let cloudConsole = "AIzaSyCI-zsRP85UVOi0DjtiCwWBwQ1djDy741g"
-    /// aistudio.google.com gRPC-web client.
-    static let aiStudio = "AIzaSyDdP816MREB3SkjZO04QXbjsigfcI0GWOs"
-
     static let cloudConsoleDefaultsKey = "GoogleConsumerKey"
     static let aiStudioDefaultsKey = "GoogleAIStudioKey"
 
     static func resolvedCloudConsole() -> String {
-        let override = UserDefaults.standard.string(forKey: cloudConsoleDefaultsKey)?
+        UserDefaults.standard.string(forKey: cloudConsoleDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return override.isEmpty ? cloudConsole : override
     }
 
     static func resolvedAIStudio() -> String {
-        let override = UserDefaults.standard.string(forKey: aiStudioDefaultsKey)?
+        UserDefaults.standard.string(forKey: aiStudioDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return override.isEmpty ? aiStudio : override
+    }
+
+    static func saveCloudConsole(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        UserDefaults.standard.set(trimmed, forKey: cloudConsoleDefaultsKey)
+    }
+
+    static func saveAIStudio(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        UserDefaults.standard.set(trimmed, forKey: aiStudioDefaultsKey)
     }
 }

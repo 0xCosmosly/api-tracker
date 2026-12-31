@@ -2,6 +2,14 @@
 
 All notable changes to **API Tracker** are documented in this file.
 
+## [0.1.3] - 2026-12-30
+
+### Changed
+- **Google web client keys:** Removes the two public Google web client keys from the repository source. Cloud Console and AI Studio now discover their client keys at runtime from Google's signed-in pages and cache them in `UserDefaults` (`GoogleConsumerKey` and `GoogleAIStudioKey`), with explicit override support preserved.
+
+### Fixed
+- **Secret audit:** Rejects any Google API-key-shaped literal anywhere in the working tree, including test fixtures.
+
 ## [0.1.2] - 2026-12-30
 
 ### Changed

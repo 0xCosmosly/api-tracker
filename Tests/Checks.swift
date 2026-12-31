@@ -42,12 +42,28 @@ import AppKit
             _ = try GoogleProvider.consumerKey(in: "{\"LjgHrc\":\"\(clientKey)\",\"LjgHrc\":\"\(unrelatedKey)\"}")
             preconditionFailure("Ambiguous client key accepted")
         } catch { }
-        precondition(GoogleProvider.resolvedConsumerKey() == GoogleProvider.defaultConsumerKey)
-        UserDefaults.standard.set("AIzaCustomKey1234567890123456789012345", forKey: GoogleProvider.consumerKeyDefaultsKey)
-        precondition(GoogleProvider.resolvedConsumerKey() == "AIzaCustomKey1234567890123456789012345")
+        precondition(GoogleProvider.resolvedConsumerKey().isEmpty)
+        UserDefaults.standard.set("synthetic-consumer-key-override", forKey: GoogleProvider.consumerKeyDefaultsKey)
+        precondition(GoogleProvider.resolvedConsumerKey() == "synthetic-consumer-key-override")
         UserDefaults.standard.removeObject(forKey: GoogleProvider.consumerKeyDefaultsKey)
-        precondition(GoogleProvider.resolvedConsumerKey() == GoogleProvider.defaultConsumerKey)
-        print("Passed: named billing client selection with unrelated keys, missing configuration, and ambiguity rejection.")
+        precondition(GoogleProvider.resolvedConsumerKey().isEmpty)
+        let aiStudioKey = "AIza" + String(repeating: "c", count: 35)
+        try require(AIStudioProvider.clientKey(in: "{\"apiKey\":\"\(aiStudioKey)\",\"other\":\"\(unrelatedKey)\"}") == aiStudioKey)
+        try require(AIStudioProvider.clientKey(in: "<script>window.k='\(aiStudioKey)'</script>") == aiStudioKey)
+        do {
+            _ = try AIStudioProvider.clientKey(in: "<html>no key</html>")
+            preconditionFailure("Missing AI Studio client key accepted")
+        } catch { }
+        do {
+            _ = try AIStudioProvider.clientKey(in: "{\"a\":\"\(aiStudioKey)\",\"b\":\"\(unrelatedKey)\"}")
+            preconditionFailure("Ambiguous AI Studio client keys accepted")
+        } catch { }
+        precondition(GoogleWebClientKeys.resolvedAIStudio().isEmpty)
+        UserDefaults.standard.set("synthetic-aistudio-key-override", forKey: GoogleWebClientKeys.aiStudioDefaultsKey)
+        precondition(GoogleWebClientKeys.resolvedAIStudio() == "synthetic-aistudio-key-override")
+        UserDefaults.standard.removeObject(forKey: GoogleWebClientKeys.aiStudioDefaultsKey)
+        precondition(GoogleWebClientKeys.resolvedAIStudio().isEmpty)
+        print("Passed: named billing client and AI Studio key selection with runtime override, missing configuration, and ambiguity rejection.")
         let crowKey = "1234567890123456" // Synthetic fixture, never a real credential.
         let crowAccount = CrowbotProvider.accountID(credential: crowKey)
         precondition(CrowbotProvider.validAccount(crowAccount) && !crowAccount.contains(crowKey))
@@ -361,11 +377,17 @@ import AppKit
         // ChangelogManager checks: current release entry, previous entry, tagging, and selection.
         let changelog = ChangelogManager.shared
         precondition(changelog.entries.count >= 2, "Changelog must include the built-in release entries")
-        guard let entry012 = changelog.entries.first(where: { $0.version == "0.1.2" }),
+        guard let entry013 = changelog.entries.first(where: { $0.version == "0.1.3" }),
+              let entry012 = changelog.entries.first(where: { $0.version == "0.1.2" }),
               let entry011 = changelog.entries.first(where: { $0.version == "0.1.1" }),
               let entry010 = changelog.entries.first(where: { $0.version == "0.1.0" }) else {
-            preconditionFailure("Built-in changelog missing 0.1.2, 0.1.1, or 0.1.0")
+            preconditionFailure("Built-in changelog missing 0.1.3, 0.1.2, 0.1.1, or 0.1.0")
         }
+        precondition(entry013.isCurrent(currentVersion: "0.1.3") == true)
+        precondition(entry013.isNewer(currentVersion: "0.1.2") == true)
+        precondition(!entry013.highlights.isEmpty, "0.1.3 highlights must not be empty")
+        precondition(!entry013.notes.isEmpty, "0.1.3 notes must not be empty")
+        precondition(entry012.isPrevious(currentVersion: "0.1.3") == true)
         precondition(entry012.isCurrent(currentVersion: "0.1.2") == true)
         precondition(entry012.isNewer(currentVersion: "0.1.1") == true)
         precondition(!entry012.highlights.isEmpty, "0.1.2 highlights must not be empty")
@@ -382,14 +404,14 @@ import AppKit
         precondition(!entry010.notes.isEmpty, "0.1.0 notes must not be empty")
         precondition(!entry010.notes.contains("/Users/"), "Changelog must not contain personal paths")
         if let plistVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-            precondition(plistVersion == "0.1.2", "Info.plist version is \(plistVersion), expected 0.1.2")
+            precondition(plistVersion == "0.1.3", "Info.plist version is \(plistVersion), expected 0.1.3")
         }
         changelog.select(version: "0.1.0")
         precondition(changelog.selectedVersion == "0.1.0")
         precondition(changelog.selectedEntry?.version == "0.1.0")
-        changelog.select(version: "0.1.2")
-        precondition(changelog.selectedVersion == "0.1.2")
-        precondition(changelog.selectedEntry?.version == "0.1.2")
+        changelog.select(version: "0.1.3")
+        precondition(changelog.selectedVersion == "0.1.3")
+        precondition(changelog.selectedEntry?.version == "0.1.3")
 
         print("Passed: ChangelogManager version history, current/previous tagging, and selection.")
         print("Passed: AppUpdater semver parsing, newer version detection, and release tagging.")
@@ -2584,18 +2606,15 @@ func codexbarPacingChecks() throws {
     print("Passed: CodexBar token pacing derivation, spend-runway calculation, quota-provider rejection, and dollar summary parsing.")
 }
 
-/// Release gate: nothing in the working tree may contain a credential, a personal
-/// home path, or a real personal email address. Google's public web-client keys and
-/// the synthetic test fixtures are the only allowed exceptions, and they must stay
-/// confined to their documented locations.
+/// Release gate: nothing in the working tree may contain a credential, an API-key-shaped
+/// literal, a personal home path, or a real personal email address. Only explicitly
+/// non-Google synthetic test fixtures are allowed.
 func secretAuditChecks() throws {
     let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let skipDirectories: Set<String> = [".git", ".build", ".cache", "vault", "node_modules"]
     let skipExtensions: Set<String> = ["png", "icns", "jpg", "jpeg", "gif", "zip", "dmg", "o", "dylib", "heic", "pdf"]
 
-    let allowedAPIKeys: Set<String> = [GoogleWebClientKeys.cloudConsole, GoogleWebClientKeys.aiStudio]
     let allowedLiterals: Set<String> = [
-        "AIzaCustomKey1234567890123456789012345", // synthetic fixture
         "venice_admin_key_123",                    // synthetic fixture
         "sk-unaligned-fixture-000000000000",       // synthetic fixture
         "unaligned-test-session",
@@ -2645,7 +2664,7 @@ func secretAuditChecks() throws {
             let ns = text as NSString
             for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 let literal = ns.substring(with: match.range)
-                if allowedAPIKeys.contains(literal) || allowedLiterals.contains(literal) { continue }
+                if allowedLiterals.contains(literal) { continue }
                 findings.append("\(relative): credential-shaped literal \(literal.prefix(12))…")
             }
         }
@@ -2665,13 +2684,13 @@ func secretAuditChecks() throws {
     precondition(scanned > 20, "Secret audit scanned only \(scanned) files; the walker is not reaching the tree")
     precondition(findings.isEmpty, "Secret audit found \(findings.count) issue(s):\n" + findings.prefix(20).joined(separator: "\n"))
 
-    // The shipped public client keys must stay in one auditable place.
+    // Google web client keys must be resolved at runtime with no hardcoded literals.
     let keyFile = root.appendingPathComponent("Sources/GoogleWebClientKeys.swift")
-    precondition(FileManager.default.fileExists(atPath: keyFile.path), "Public client keys must live in Sources/GoogleWebClientKeys.swift")
-    precondition(GoogleWebClientKeys.resolvedCloudConsole().hasPrefix("AIza"))
-    precondition(GoogleWebClientKeys.resolvedAIStudio().hasPrefix("AIza"))
+    precondition(FileManager.default.fileExists(atPath: keyFile.path), "GoogleWebClientKeys.swift must exist")
+    let keySource = try String(contentsOf: keyFile, encoding: .utf8)
+    precondition(!keySource.contains("AIza"), "GoogleWebClientKeys.swift must not contain hardcoded Google API keys")
 
-    print("Passed: secret audit over \(scanned) files — no credentials, personal paths, or personal email addresses; public Google client keys centralised.")
+    print("Passed: secret audit over \(scanned) files — no credentials, Google API key literals, personal paths, or personal email addresses.")
 }
 
 /// Verifies the self-updater end to end without publishing anything: a local
@@ -2703,12 +2722,12 @@ func updaterChecks() async throws {
     if let plistData = try? Data(contentsOf: URL(fileURLWithPath: "Resources/Info.plist")),
        let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
        let shipped = plist["CFBundleShortVersionString"] as? String {
-        precondition(shipped == "0.1.2", "Info.plist must ship 0.1.2, got \(shipped)")
-        precondition(plist["CFBundleVersion"] as? String == "102", "CFBundleVersion must be 102")
+        precondition(shipped == "0.1.3", "Info.plist must ship 0.1.3, got \(shipped)")
+        precondition(plist["CFBundleVersion"] as? String == "103", "CFBundleVersion must be 103")
     } else {
         preconditionFailure("Could not read Resources/Info.plist")
     }
-    precondition(localVersion == "0.1.2", "Expected the updater to report 0.1.2, got \(localVersion)")
+    precondition(localVersion == "0.1.3", "Expected the updater to report 0.1.3, got \(localVersion)")
 
     // A newer release must be detected, with the zip asset selected.
     setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v1.0.0", name: "API Tracker 1.0.0", zipSize: 2_200_000), at: "newer"), 1)
@@ -2722,9 +2741,9 @@ func updaterChecks() async throws {
     precondition(updater.isSemverNewerAvailable, "1.0.0 must report isSemverNewerAvailable")
 
     // The same version must not offer an update, even though an asset exists.
-    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.1.2", name: "API Tracker 0.1.2", zipSize: 2_100_000), at: "same"), 1)
+    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.1.3", name: "API Tracker 0.1.3", zipSize: 2_100_000), at: "same"), 1)
     let same = try await updater.fetchReleaseInfo()
-    precondition(same.version == "0.1.2")
+    precondition(same.version == "0.1.3")
     precondition(!AppUpdater.isVersion(same.version, newerThan: localVersion), "Same version must not be treated as an update")
     await updater.checkForUpdates(manual: false)
     precondition(!updater.updateAvailable, "Same version must not set updateAvailable")

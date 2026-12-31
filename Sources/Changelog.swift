@@ -70,7 +70,7 @@ public final class ChangelogManager: ObservableObject {
         if entries.contains(where: { $0.isCurrent(currentVersion: current) }) {
             self.selectedVersion = current
         } else {
-            self.selectedVersion = entries.first?.version ?? "0.1.2"
+            self.selectedVersion = entries.first?.version ?? "0.1.3"
         }
     }
 
@@ -177,6 +177,29 @@ public final class ChangelogManager: ObservableObject {
 
     public static func builtInEntries() -> [ChangelogEntry] {
         return [
+            ChangelogEntry(
+                version: "0.1.3",
+                releaseDate: "December 30, 2026",
+                title: "API Tracker 0.1.3 — Runtime Google Client Key Discovery",
+                summary: "Removes both hardcoded Google web client keys from the source code and discovers them at runtime from Google's signed-in web pages.",
+                highlights: [
+                    "Removes both hardcoded Google web client keys from Sources/GoogleWebClientKeys.swift",
+                    "Discovers Cloud Console and AI Studio client keys at runtime and caches them in UserDefaults",
+                    "Tightens the secret audit to reject any Google API-key-shaped literal in the working tree"
+                ],
+                notes: """
+# API Tracker 0.1.3
+
+## Changed
+
+- **Google web client keys:** Removes the two public Google web client keys from the repository source. Cloud Console and AI Studio now discover their client keys at runtime from Google's signed-in pages and cache them in `UserDefaults` (`GoogleConsumerKey` and `GoogleAIStudioKey`), with explicit override support preserved.
+
+## Fixed
+
+- **Secret audit:** Rejects any Google API-key-shaped literal anywhere in the working tree, including test fixtures.
+""",
+                releaseURL: nil
+            ),
             ChangelogEntry(
                 version: "0.1.2",
                 releaseDate: "December 30, 2026",

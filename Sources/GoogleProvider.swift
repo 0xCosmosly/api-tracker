@@ -7,7 +7,6 @@ struct GoogleProvider: BalanceProvider {
     let account: String
     static let endpoint = "https://cloudconsole-pa.clients6.google.com/v3/entityServices/BillingpricefactorsEntityService/schemas/BILLINGPRICEFACTORS_GRAPHQL:batchGraphql"
     static let signature = "2/PydlIw7s18h/dddSmzGlmxPZVxi71ZcnKjkR278Ovtw="
-    static let defaultConsumerKey = GoogleWebClientKeys.cloudConsole
     static let consumerKeyDefaultsKey = GoogleWebClientKeys.cloudConsoleDefaultsKey
 
     static func consumerKey(in html: String) throws -> String {
@@ -32,19 +31,16 @@ struct GoogleProvider: BalanceProvider {
         let encodedAccount = account.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? account
         let accountPath = account.isEmpty ? "" : "/\(encodedAccount)/credits/all"
         guard let page = URL(string: "https://console.cloud.google.com/billing\(accountPath)") else {
-            return Self.defaultConsumerKey
+            throw ConnectorError.message("Could not build Google Cloud Console URL to resolve the billing client key.")
         }
-        do {
-            let (htmlData, pageResponse) = try await http.request(url:page, headers: ["Accept":"text/html,application/xhtml+xml"])
-            if pageResponse.statusCode == 200, let html = String(data:htmlData, encoding:.utf8),
-               let key = try? Self.consumerKey(in: html) {
-                UserDefaults.standard.set(key, forKey: Self.consumerKeyDefaultsKey)
-                return key
-            }
-        } catch {
-            // Keep going with default consumer key on failure
+        let (htmlData, pageResponse) = try await http.request(url: page, headers: ["Accept": "text/html,application/xhtml+xml"])
+        guard pageResponse.statusCode == 200,
+              let html = String(data: htmlData, encoding: .utf8) else {
+            throw ConnectorError.message("Could not load Google Cloud Console (HTTP \(pageResponse.statusCode)) to resolve its billing client key. Sign in to Cloud Console in your browser and reconnect.")
         }
-        return Self.defaultConsumerKey
+        let key = try Self.consumerKey(in: html)
+        GoogleWebClientKeys.saveCloudConsole(key)
+        return key
     }
 
     func discoverAccount() async throws -> String {
@@ -114,6 +110,9 @@ struct GoogleProvider: BalanceProvider {
     func response(for acct: String? = nil) async throws -> (Data, HTTPURLResponse) {
         let targetAccount = acct ?? account
         var key = Self.resolvedConsumerKey()
+        if key.isEmpty {
+            key = try await discoverConsumerKey(account: targetAccount)
+        }
         do {
             let (data, res) = try await executeGraphQL(consumerKey: key, account: targetAccount)
             if res.statusCode == 200 {
