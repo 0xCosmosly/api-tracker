@@ -90,7 +90,7 @@ struct YetaProvider: BalanceProvider {
     }
 
     private static func number(_ value: Any?) -> Double? {
-        if let number = value as? NSNumber { return number.doubleValue }
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.doubleValue }
         if let string = value as? String { return Double(string) }
         return nil
     }

@@ -795,7 +795,7 @@ final class ICloudSync: ObservableObject {
 
     func renderIconBase64(for provider: String, codexBar: Bool = false) -> String? {
         var baseImage: NSImage? = nil
-        if codexBar {
+        if codexBar, ProviderIconExport.isValidProviderID(provider) {
             let svgURL = URL(fileURLWithPath: "/Applications/CodexBar.app/Contents/Resources/ProviderIcon-\(provider).svg")
             if let data = try? Data(contentsOf: svgURL) {
                 baseImage = NSImage(data: data)
@@ -1175,13 +1175,20 @@ final class ICloudSync: ObservableObject {
                             didChangeLocally = true
                         }
                     }
-                    if remote.dynamicEndpoint != nil {
-                        if current[localIdx].dynamicEndpoint != remote.dynamicEndpoint ||
+                    if let endpoint = remote.dynamicEndpoint,
+                       let url = URL(string: endpoint),
+                       url.scheme?.lowercased() == "https",
+                       let host = url.host, !host.isEmpty {
+                        let safeDomain = remote.dynamicCookieDomain.flatMap { domain -> String? in
+                            let clean = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                            return (!clean.isEmpty && !clean.contains("'") && !clean.contains("/") && !clean.contains("\\")) ? domain : nil
+                        }
+                        if current[localIdx].dynamicEndpoint != endpoint ||
                            current[localIdx].dynamicJsonPath != remote.dynamicJsonPath ||
-                           current[localIdx].dynamicCookieDomain != remote.dynamicCookieDomain {
-                            current[localIdx].dynamicEndpoint = remote.dynamicEndpoint
+                           current[localIdx].dynamicCookieDomain != safeDomain {
+                            current[localIdx].dynamicEndpoint = endpoint
                             current[localIdx].dynamicJsonPath = remote.dynamicJsonPath
-                            current[localIdx].dynamicCookieDomain = remote.dynamicCookieDomain
+                            current[localIdx].dynamicCookieDomain = safeDomain
                             didChangeLocally = true
                         }
                     }
@@ -1228,13 +1235,13 @@ final class ICloudSync: ObservableObject {
         if let cloudVault = vaultDirectoryURL, FileManager.default.fileExists(atPath: cloudVault.path) {
             let localVault = KeychainVault.vaultDir
             if let files = try? FileManager.default.contentsOfDirectory(atPath: cloudVault.path) {
-                for file in files where file.hasSuffix(".dat") && !file.contains("brave_safe_storage_key") {
+                for file in files where file.hasSuffix(".dat") && !file.hasSuffix("_safe_storage_key.dat") {
                     let remoteFile = cloudVault.appendingPathComponent(file)
                     let localFile = localVault.appendingPathComponent(file)
                     let provider = URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent
                     // Native API-key providers keep keys local to this Mac. Never
                     // import a key from iCloud or resurrect one after disconnect.
-                    if APIKeyProviderRegistry.isAPIKeyProvider(provider) { continue }
+                    if APIKeyProviderRegistry.isAPIKeyProvider(provider) || file.hasSuffix("_safe_storage_key.dat") { continue }
 
                     let shouldCopy: Bool
                     let remoteExpiry = (try? Data(contentsOf: remoteFile)).flatMap { SessionFreshness.authExpiry(data: $0) }
@@ -1397,7 +1404,7 @@ final class ICloudSync: ObservableObject {
                 if let cloudFiles = try? FileManager.default.contentsOfDirectory(atPath: cloudVault.path) {
                     for file in cloudFiles where file.hasSuffix(".dat") {
                         let provider = URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent
-                        if APIKeyProviderRegistry.isAPIKeyProvider(provider) {
+                        if APIKeyProviderRegistry.isAPIKeyProvider(provider) || file.hasSuffix("_safe_storage_key.dat") {
                             try? FileManager.default.removeItem(at: cloudVault.appendingPathComponent(file))
                             didTransferAny = true
                         }
@@ -1406,9 +1413,9 @@ final class ICloudSync: ObservableObject {
 
                 let localVault = KeychainVault.vaultDir
                 if let files = try? FileManager.default.contentsOfDirectory(atPath: localVault.path) {
-                    for file in files where file.hasSuffix(".dat") && !file.contains("brave_safe_storage_key") {
+                    for file in files where file.hasSuffix(".dat") && !file.hasSuffix("_safe_storage_key.dat") {
                         let provider = URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent
-                        if APIKeyProviderRegistry.isAPIKeyProvider(provider) { continue }
+                        if APIKeyProviderRegistry.isAPIKeyProvider(provider) || file.hasSuffix("_safe_storage_key.dat") { continue }
                         let localFile = localVault.appendingPathComponent(file)
                         let cloudFile = cloudVault.appendingPathComponent(file)
                         if let data = try? Data(contentsOf: localFile), !data.isEmpty {
@@ -1538,6 +1545,8 @@ final class ICloudSync: ObservableObject {
                         }
                     }
                 }
+                self.isPerformingSync = true
+                defer { self.isPerformingSync = false }
                 await self.pullAndMerge()
             }
         }
@@ -1546,6 +1555,7 @@ final class ICloudSync: ObservableObject {
             close(fd)
         }
 
+        monitorFD = -1 // cancel handler owns closing fd
         monitorSource = source
         source.resume()
     }
@@ -1590,6 +1600,7 @@ final class ICloudSync: ObservableObject {
             close(fd)
         }
 
+        codexBarMonitorFD = -1 // cancel handler owns closing fd
         codexBarMonitorSource = source
         source.resume()
     }

@@ -29,8 +29,11 @@ struct GoogleProvider: BalanceProvider {
     }
 
     func discoverConsumerKey(account: String = "") async throws -> String {
-        let accountPath = account.isEmpty ? "" : "/\(account)/credits/all"
-        let page = URL(string:"https://console.cloud.google.com/billing\(accountPath)")!
+        let encodedAccount = account.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? account
+        let accountPath = account.isEmpty ? "" : "/\(encodedAccount)/credits/all"
+        guard let page = URL(string: "https://console.cloud.google.com/billing\(accountPath)") else {
+            return Self.defaultConsumerKey
+        }
         do {
             let (htmlData, pageResponse) = try await http.request(url:page, headers: ["Accept":"text/html,application/xhtml+xml"])
             if pageResponse.statusCode == 200, let html = String(data:htmlData, encoding:.utf8),
@@ -254,8 +257,13 @@ enum ProviderProbe {
             } else if provider == "fireworks" {
                 let fw = FireworksProvider(http: client, account: "")
                 let fwAccount = await fw.discoverAccount()
-                let targetQuery = fwAccount.isEmpty ? "" : "?targetAccountId=\(fwAccount)"
-                let url = URL(string:"https://app.fireworks.ai/api/v2/auth/refresh\(targetQuery)")!
+                var components = URLComponents(string: "https://app.fireworks.ai/api/v2/auth/refresh")!
+                if !fwAccount.isEmpty {
+                    components.queryItems = [URLQueryItem(name: "targetAccountId", value: fwAccount)]
+                }
+                guard let url = components.url else {
+                    throw ConnectorError.message("Could not build Fireworks refresh URL.")
+                }
                 let (data,response) = try await client.request(url:url)
                 result["refreshHTTP"] = response.statusCode
                 let json = try ProviderJSON.object(data)

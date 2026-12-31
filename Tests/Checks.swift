@@ -88,6 +88,7 @@ import AppKit
         try await moonshotChecks()
         try await togetherChecks()
         try await siliconFlowChecks()
+        try await cerebrasChecks()
         try codexbarPacingChecks()
         try syncChangeLogChecks()
         try syncChangeClassificationChecks()
@@ -360,10 +361,16 @@ import AppKit
         // ChangelogManager checks: current release entry, previous entry, tagging, and selection.
         let changelog = ChangelogManager.shared
         precondition(changelog.entries.count >= 2, "Changelog must include the built-in release entries")
-        guard let entry011 = changelog.entries.first(where: { $0.version == "0.1.1" }),
+        guard let entry012 = changelog.entries.first(where: { $0.version == "0.1.2" }),
+              let entry011 = changelog.entries.first(where: { $0.version == "0.1.1" }),
               let entry010 = changelog.entries.first(where: { $0.version == "0.1.0" }) else {
-            preconditionFailure("Built-in changelog missing 0.1.1 or 0.1.0")
+            preconditionFailure("Built-in changelog missing 0.1.2, 0.1.1, or 0.1.0")
         }
+        precondition(entry012.isCurrent(currentVersion: "0.1.2") == true)
+        precondition(entry012.isNewer(currentVersion: "0.1.1") == true)
+        precondition(!entry012.highlights.isEmpty, "0.1.2 highlights must not be empty")
+        precondition(!entry012.notes.isEmpty, "0.1.2 notes must not be empty")
+        precondition(entry011.isPrevious(currentVersion: "0.1.2") == true)
         precondition(entry011.isCurrent(currentVersion: "0.1.1") == true)
         precondition(entry011.isNewer(currentVersion: "0.1.0") == true)
         precondition(!entry011.highlights.isEmpty, "0.1.1 highlights must not be empty")
@@ -375,14 +382,14 @@ import AppKit
         precondition(!entry010.notes.isEmpty, "0.1.0 notes must not be empty")
         precondition(!entry010.notes.contains("/Users/"), "Changelog must not contain personal paths")
         if let plistVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-            precondition(plistVersion == "0.1.1", "Info.plist version is \(plistVersion), expected 0.1.1")
+            precondition(plistVersion == "0.1.2", "Info.plist version is \(plistVersion), expected 0.1.2")
         }
         changelog.select(version: "0.1.0")
         precondition(changelog.selectedVersion == "0.1.0")
         precondition(changelog.selectedEntry?.version == "0.1.0")
-        changelog.select(version: "0.1.1")
-        precondition(changelog.selectedVersion == "0.1.1")
-        precondition(changelog.selectedEntry?.version == "0.1.1")
+        changelog.select(version: "0.1.2")
+        precondition(changelog.selectedVersion == "0.1.2")
+        precondition(changelog.selectedEntry?.version == "0.1.2")
 
         print("Passed: ChangelogManager version history, current/previous tagging, and selection.")
         print("Passed: AppUpdater semver parsing, newer version detection, and release tagging.")
@@ -2696,12 +2703,12 @@ func updaterChecks() async throws {
     if let plistData = try? Data(contentsOf: URL(fileURLWithPath: "Resources/Info.plist")),
        let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
        let shipped = plist["CFBundleShortVersionString"] as? String {
-        precondition(shipped == "0.1.1", "Info.plist must ship 0.1.1, got \(shipped)")
-        precondition(plist["CFBundleVersion"] as? String == "101", "CFBundleVersion must be 101")
+        precondition(shipped == "0.1.2", "Info.plist must ship 0.1.2, got \(shipped)")
+        precondition(plist["CFBundleVersion"] as? String == "102", "CFBundleVersion must be 102")
     } else {
         preconditionFailure("Could not read Resources/Info.plist")
     }
-    precondition(localVersion == "0.1.1", "Expected the updater to report 0.1.1, got \(localVersion)")
+    precondition(localVersion == "0.1.2", "Expected the updater to report 0.1.2, got \(localVersion)")
 
     // A newer release must be detected, with the zip asset selected.
     setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v1.0.0", name: "API Tracker 1.0.0", zipSize: 2_200_000), at: "newer"), 1)
@@ -2715,9 +2722,9 @@ func updaterChecks() async throws {
     precondition(updater.isSemverNewerAvailable, "1.0.0 must report isSemverNewerAvailable")
 
     // The same version must not offer an update, even though an asset exists.
-    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.1.1", name: "API Tracker 0.1.1", zipSize: 2_100_000), at: "same"), 1)
+    setenv("APITRACKER_UPDATER_ENDPOINT", try serve(releaseJSON(tag: "v0.1.2", name: "API Tracker 0.1.2", zipSize: 2_100_000), at: "same"), 1)
     let same = try await updater.fetchReleaseInfo()
-    precondition(same.version == "0.1.1")
+    precondition(same.version == "0.1.2")
     precondition(!AppUpdater.isVersion(same.version, newerThan: localVersion), "Same version must not be treated as an update")
     await updater.checkForUpdates(manual: false)
     precondition(!updater.updateAvailable, "Same version must not set updateAvailable")
@@ -2820,4 +2827,35 @@ func providerIconExportChecks() throws {
     )
     precondition(!second, "unchanged icons and manifest must not be rewritten")
     print("Passed: provider SVG icons and manifest exported alongside balances.json.")
+}
+
+func cerebrasChecks() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [MockSiliconFlowProtocol.self]
+    MockSiliconFlowProtocol.reset(status: 200, body: Data())
+
+    // Must never return a fabricated $5.00 balance, even when cookies are present.
+    let withCookies = SessionHTTP(provider: "cerebras", cookies: [
+        StoredCookie(name: "session", value: "fake-session", domain: ".cerebras.ai", expires: nil)
+    ], configuration: config)
+    do {
+        _ = try await CerebrasProvider(http: withCookies, account: "user@example.com").fetchBalance()
+        preconditionFailure("CerebrasProvider must not fabricate a balance when cookies are present")
+    } catch {
+        let message = error.localizedDescription
+        precondition(message.contains("cloud.cerebras.ai"), "Expected console guidance, got: \(message)")
+        precondition(!message.contains("$5"), "Cerebras unavailable message must not invent a $5 balance")
+    }
+
+    // Must also report unavailable cleanly when no cookies exist, with zero network calls.
+    let noCookies = SessionHTTP(provider: "cerebras", cookies: [], configuration: config)
+    do {
+        _ = try await CerebrasProvider(http: noCookies, account: "").fetchBalance()
+        preconditionFailure("CerebrasProvider must not fabricate a balance without cookies")
+    } catch {
+        precondition(error.localizedDescription == CerebrasProvider.unavailableMessage)
+    }
+    precondition(MockSiliconFlowProtocol.seen.isEmpty, "CerebrasProvider must not make unrequested network calls")
+
+    print("Passed: Cerebras reports unavailable with console guidance instead of a hardcoded $5.00 balance.")
 }

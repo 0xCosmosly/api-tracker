@@ -149,7 +149,8 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         default: provName = fallbackName
         }
         let wasConnected = balances.first(where: { $0.id == id })?.live == true || hasStoredCredential(id) || (balances.first(where: { $0.id == id })?.dynamicAuthHeader?.isEmpty == false)
-        if error.localizedDescription.contains("expired") || error.localizedDescription.contains("sign in") {
+        let desc = error.localizedDescription
+        if desc.localizedCaseInsensitiveContains("expired") || desc.localizedCaseInsensitiveContains("sign in") {
             if wasConnected {
                 setConnectionState(for: id, to: .disconnected(reason: .sessionExpired, message: "Session expired · sign in to \(provName) in Brave"))
             } else {
@@ -872,7 +873,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                     reading = try await fetch(balance.id, client: client)
                 } catch {
                     if !balance.isNativeAPIKeyProvider,
-                       let fresh = try? SessionHTTP.connect(provider: balance.id, cookieDomain: balance.dynamicCookieDomain) {
+                       let fresh = try? SessionHTTP.connect(provider: balance.id, cookieDomain: balance.dynamicCookieDomain, dynamicHost: balance.dynamicEndpoint.flatMap { URL(string: $0)?.host }) {
                         reading = try await fetch(balance.id, client: fresh)
                         clients[balance.id] = fresh
                     } else {
@@ -1388,6 +1389,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             let bytes = try JSONEncoder().encode(balances)
             try bytes.write(to: dataURL, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dataURL.path)
+            appError = nil
         } catch { appError = "Could not save balances: \(error.localizedDescription)" }
         ICloudSync.shared.schedulePush()
     }
@@ -1559,7 +1561,7 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 reading = try await fetch(balance.id, client: client)
             } catch {
                 if !balance.isNativeAPIKeyProvider,
-                   let fresh = try? SessionHTTP.connect(provider: balance.id, cookieDomain: balance.dynamicCookieDomain) {
+                   let fresh = try? SessionHTTP.connect(provider: balance.id, cookieDomain: balance.dynamicCookieDomain, dynamicHost: balance.dynamicEndpoint.flatMap { URL(string: $0)?.host }) {
                     reading = try await fetch(balance.id, client: fresh)
                     clients[balance.id] = fresh
                 } else {
@@ -1772,7 +1774,10 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             settings()
         }
     }
-    @objc func openBilling(_ sender: NSMenuItem) { openDashboard(balances[sender.tag]) }
+    @objc func openBilling(_ sender: NSMenuItem) {
+        guard balances.indices.contains(sender.tag) else { return }
+        openDashboard(balances[sender.tag])
+    }
     func openDashboard(_ b: Balance) {
         openDefaultBrowser(billingURL(b))
     }
@@ -1821,7 +1826,9 @@ final class APITrackerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         case "yeta": return URL(string: YetaProvider.dashboardURL)!
         case "heimdallm": return URL(string: HeimdallmProvider.dashboardURL)!
         case "together": return URL(string: TogetherProvider.dashboardURL)!
-        default: return URL(string: "https://console.cloud.google.com/billing/\(b.account)/credits/all")!
+        default:
+            let encoded = b.account.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+            return URL(string: "https://console.cloud.google.com/billing/\(encoded)/credits/all") ?? URL(string: "https://console.cloud.google.com/billing")!
         }
     }
     func openDefaultBrowser(_ url: URL) {

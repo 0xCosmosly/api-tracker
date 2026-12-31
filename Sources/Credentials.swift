@@ -39,6 +39,23 @@ enum KeychainVault {
         defer { SecKeychainSetUserInteractionAllowed(previous.boolValue) }
         return try operation()
     }
+    private static func writeVaultFile(_ data: Data, to file: URL) {
+        let dir = file.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let tmp = dir.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString).tmp")
+        guard FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            return
+        }
+        do {
+            if FileManager.default.fileExists(atPath: file.path) {
+                _ = try FileManager.default.replaceItemAt(file, withItemAt: tmp)
+            } else {
+                try FileManager.default.moveItem(at: tmp, to: file)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+        }
+    }
     static func load(_ account: String) throws -> Data? {
         let file = vaultDir.appendingPathComponent("\(account).dat")
         if let data = try? Data(contentsOf: file), !data.isEmpty {
@@ -51,19 +68,15 @@ enum KeychainVault {
         let status = try access { SecItemCopyMatching(query as CFDictionary, &item) }
         if status == errSecItemNotFound || status == errSecAuthFailed || status == -25293 { return nil }
         if status == errSecSuccess, let bytes = item as? Data {
-            try? FileManager.default.createDirectory(at: vaultDir, withIntermediateDirectories: true)
-            try? bytes.write(to: file, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            writeVaultFile(bytes, to: file)
             return bytes
         }
         guard status == errSecSuccess, let bytes = item as? Data else { throw ConnectorError.message("Saved session needs approval. Use Connect in Settings (Keychain \(status)).") }
         return bytes
     }
     static func save(_ data: Data, account: String, interactive: Bool = false) throws {
-        try? FileManager.default.createDirectory(at: vaultDir, withIntermediateDirectories: true)
         let file = vaultDir.appendingPathComponent("\(account).dat")
-        try? data.write(to: file, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        writeVaultFile(data, to: file)
         if isEphemeral { return }
 
         let context = LAContext(); context.interactionNotAllowed = !interactive
@@ -468,7 +481,8 @@ enum BraveSessionImporter {
 
     static func read(provider: String, cookieDomain: String? = nil, interactive: Bool = false) throws -> [StoredCookie] {
         let names: Set<String>
-        let domains: String
+        var domains = ""
+        var boundDomains: [String] = []
         switch provider {
         case "crowbot":
             names = ["crowbot_key"]
@@ -503,8 +517,11 @@ enum BraveSessionImporter {
         default:
             if let domain = cookieDomain, !domain.isEmpty {
                 let clean = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                guard !clean.isEmpty, !clean.contains("'"), !clean.contains("/"), !clean.contains("\\") else {
+                    throw ConnectorError.message("Invalid cookie domain.")
+                }
                 names = []
-                domains = "('.\(clean)','\(clean)')"
+                boundDomains = [".\(clean)", clean]
             } else {
                 throw ConnectorError.message("Unknown provider.")
             }
@@ -601,12 +618,21 @@ enum BraveSessionImporter {
                     sql = "SELECT host_key,name,encrypted_value,value,expires_utc FROM cookies WHERE host_key LIKE '%heimdallm.com'"
                 } else if provider == "together" {
                     sql = "SELECT host_key,name,encrypted_value,value,expires_utc FROM cookies WHERE host_key LIKE '%together.ai'"
+                } else if !boundDomains.isEmpty {
+                    let placeholders = boundDomains.map { _ in "?" }.joined(separator: ",")
+                    sql = "SELECT host_key,name,encrypted_value,value,expires_utc FROM cookies WHERE host_key IN (\(placeholders))"
                 } else {
                     sql = "SELECT host_key,name,encrypted_value,value,expires_utc FROM cookies WHERE host_key IN \(domains)"
                 }
                 guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK else {
                     sqlite3_finalize(q)
                     throw ConnectorError.message("Brave's cookie database could not be read. Close Brave and retry, or choose the correct profile in Settings.")
+                }
+                if !boundDomains.isEmpty {
+                    let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+                    for (idx, domain) in boundDomains.enumerated() {
+                        sqlite3_bind_text(q, Int32(idx + 1), domain, -1, SQLITE_TRANSIENT)
+                    }
                 }
                 readableDatabases += 1
                 var step = sqlite3_step(q)

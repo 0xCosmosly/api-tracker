@@ -65,15 +65,22 @@ final class WidgetFeed {
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let lines = request.split(separator: "\r\n", omittingEmptySubsequences: false).map(String.init)
             let agent = lines.first { $0.lowercased().hasPrefix("user-agent:") } ?? ""
-            os_log("APITracker widget feed: %{public}@ %{public}@", lines.first ?? "", agent)
+            os_log("APITracker widget feed: %{private}@ %{private}@", lines.first ?? "", agent)
             let response: Data
-            if request.hasPrefix("GET "), let body = self.newestSnapshot() {
+            if Self.isAllowedRequest(lines.first ?? ""), let body = self.newestSnapshot() {
                 response = Self.httpResponse(status: "200 OK", body: body)
             } else {
                 response = Self.httpResponse(status: "404 Not Found", body: Data("{}".utf8))
             }
             connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
         }
+    }
+
+    static func isAllowedRequest(_ requestLine: String) -> Bool {
+        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
+        guard parts.count >= 2, parts[0] == "GET" else { return false }
+        let path = parts[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        return path == "/" || path == "/snapshot" || path == "/snapshot.json"
     }
 
     private func newestSnapshot() -> Data? {

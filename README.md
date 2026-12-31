@@ -10,7 +10,7 @@ macOS menu bar app that tracks live AI credit balances, token burn rate, and run
 - **Burn rate and runway:** Estimates tokens per day and how many days of credit remain.
 - **No browser tabs left open:** Reads your signed-in browser session locally (Brave, Chrome, Arc, Edge, Vivaldi, or Chromium) and keeps tokens in macOS Keychain.
 - **API-key providers:** OpenRouter, DeepSeek, xAI, fal, Kimi / Moonshot, Together AI, and SiliconFlow use Keychain-stored API keys that stay local to each Mac. OpenRouter organizations need a Management key, xAI needs a Management key plus a Team ID, and fal needs billing read access.
-- **Console-only cases:** Together AI reads your signed-in billing console because its API/CLI don't return a balance. SiliconFlow's balance endpoint is currently retired (HTTP 410), so the app points you to its console.
+- **Console-only cases:** Together AI reads your signed-in billing console because its API/CLI don't return a balance. SiliconFlow's balance endpoint is currently retired (HTTP 410) and Cerebras does not expose a balance or spend API, so the app points you to their consoles instead of showing an invented balance.
 - **Custom providers (alpha):** Adds unsupported providers with Apple's on-device Foundation Models (AFM) by URL, cURL, or JSON.
 - **Multi-Mac sync and iPhone widget:** Keeps providers, baselines, browser sessions, and the Scriptable iPhone widget current through your private iCloud Drive.
 - **Balance icons for Paseo:** Exports provider SVGs and a manifest next to its local data for the API Tracker Usage plugin.
@@ -19,7 +19,7 @@ macOS menu bar app that tracks live AI credit balances, token burn rate, and run
 
 - Vertex AI
 - Fireworks
-- Cerebras
+- Cerebras (console only — no balance API)
 - Google AI Studio
 - Venice AI
 - Refuseless

@@ -428,7 +428,7 @@ struct UnalignedProvider: BalanceProvider {
                     continue
                 }
                 let parsed = try Self.parse(data: data, url: endpoint)
-                guard !parsed.account.isEmpty || account.isEmpty || account.hasSuffix(" Account") || account == parsed.account else {
+                guard parsed.account.isEmpty || account.isEmpty || account.hasSuffix(" Account") || account == parsed.account else {
                     throw ConnectorError.message("This Unaligned sign-in belongs to a different account. The previous balance was retained.")
                 }
                 var pacing: (tokensPerDay: Double, runwayDays: Int, runwayHours: Double?)? = nil
@@ -469,6 +469,9 @@ struct UnalignedProvider: BalanceProvider {
                 let (data, response) = try await http.request(url: url)
                 if response.statusCode == 200, let html = String(data: data, encoding: .utf8) {
                     let parsed = try Self.parse(html: html)
+                    guard parsed.account.isEmpty || account.isEmpty || account.hasSuffix(" Account") || account == parsed.account else {
+                        throw ConnectorError.message("This Unaligned sign-in belongs to a different account. The previous balance was retained.")
+                    }
                     try await http.persist()
                     return Reading(
                         provider: "unaligned",

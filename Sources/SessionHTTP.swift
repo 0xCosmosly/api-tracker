@@ -90,6 +90,10 @@ actor SessionHTTP {
         }
         return false
     }
+    static func isAllowedCognitoHost(_ host: String) -> Bool {
+        let lowered = host.lowercased()
+        return lowered.range(of: #"^cognito-idp\.[a-z0-9-]+\.amazonaws\.com$"#, options: .regularExpression) != nil
+    }
     func refreshFireworksCognito() async throws -> Bool {
         guard let refreshToken = cookie("auth_v2_refresh_token") ?? cookies.first(where: { $0.name == "auth_v2_refresh_token" })?.value else {
             return false
@@ -106,7 +110,7 @@ actor SessionHTTP {
                         if let cid = (json["client_id"] as? String) ?? (json["aud"] as? String) {
                             clientID = cid
                         }
-                        if let iss = json["iss"] as? String, let issURL = URL(string: iss), let host = issURL.host {
+                        if let iss = json["iss"] as? String, let issURL = URL(string: iss), let host = issURL.host, Self.isAllowedCognitoHost(host) {
                             endpoint = "https://\(host)/"
                         }
                         break
@@ -154,7 +158,7 @@ actor SessionHTTP {
         let allowed: Bool
         switch provider {
         case "crowbot": allowed = host == "chat.crowbot.sh" && url.path == "/api/me" && body == nil && url.query == nil
-        case "fireworks": allowed = host == "app.fireworks.ai" || host.hasSuffix(".amazonaws.com")
+        case "fireworks": allowed = host == "app.fireworks.ai" || Self.isAllowedCognitoHost(host)
         case "vertex": allowed = ["cloudconsole-pa.clients6.google.com","console.cloud.google.com"].contains(host)
         case "aistudio": allowed = ["aistudio.google.com", "alkalimakersuite-pa.clients6.google.com", "appsgenaiserver-pa.clients6.google.com", "generativelanguage.googleapis.com"].contains(host)
         case "cerebras": allowed = ["cloud.cerebras.ai", "api.cerebras.ai"].contains(host)
@@ -180,12 +184,6 @@ actor SessionHTTP {
         req.httpMethod = body == nil ? "GET" : "POST"; req.httpBody = body
         req.setValue("application/json",forHTTPHeaderField:"Accept")
         req.setValue("APITracker/0.2 (macOS)",forHTTPHeaderField:"User-Agent")
-        req.setValue(cookies.filter { cookie in
-            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
-            let matches = cookie.domain.hasPrefix(".") ? (host == domain || host.hasSuffix("."+domain)) : host == domain
-            // Fireworks refresh tokens may be sent on refresh even after access expiry.
-            return matches && (provider == "fireworks" || cookie.expires.map({ $0 > Date() }) != false)
-        }.map { "\($0.name)=\($0.value)" }.joined(separator:"; "),forHTTPHeaderField:"Cookie")
         if body != nil { req.setValue("application/json",forHTTPHeaderField:"Content-Type") }
         for (key,value) in headers { req.setValue(value,forHTTPHeaderField:key) }
         if provider == "crowbot" {
@@ -199,6 +197,7 @@ actor SessionHTTP {
                 && (provider == "fireworks" || cookie.expires.map({ $0 > Date() }) != false)
         }.map { "\($0.name)=\($0.value)" }.joined(separator:"; "),forHTTPHeaderField:"Cookie")
         if provider == "crowbot" { req.setValue(nil, forHTTPHeaderField: "Cookie") }
+        guard let reqURL = req.url else { throw ConnectorError.message("Invalid provider request URL.") }
         let (data,response) = try await session.data(for:req)
         received += data.count
         guard received <= 5_000_000 else { throw ConnectorError.message("The provider response was unexpectedly large; the previous balance was retained.") }
@@ -206,7 +205,7 @@ actor SessionHTTP {
         // Save only authentication cookies set by the same approved provider host.
         let fields = http.allHeaderFields.reduce(into:[String:String]()) { dict,pair in if let k = pair.key as? String { dict[k] = String(describing:pair.value) } }
         let accepted: Set<String> = ["auth_v2_access_token","auth_v2_id_token","auth_v2_refresh_token","auth_v2_user_context"]
-        for c in HTTPCookie.cookies(withResponseHeaderFields:fields,for:req.url!) where provider != "crowbot" && (provider != "fireworks" || accepted.contains(c.name)) {
+        for c in HTTPCookie.cookies(withResponseHeaderFields:fields,for:reqURL) where provider != "crowbot" && (provider != "fireworks" || accepted.contains(c.name)) {
             let domain = c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain
             guard host == domain || host.hasSuffix("."+domain) else { continue }
             cookies.removeAll(where:{$0.name == c.name && $0.domain == c.domain})
@@ -232,11 +231,23 @@ enum ProviderJSON {
     static func money(_ object: Any?) throws -> Double {
         guard let m = object as? [String:Any], m["currencyCode"] as? String == "USD" else { throw ConnectorError.message("The provider returned an unsupported or missing USD amount.") }
         let unitsString = m["units"] == nil ? "0" : m["units"] as? String
-        guard let unitsString, let units = Double(unitsString), units.isFinite, units.rounded() == units else { throw ConnectorError.message("The provider returned an invalid monetary unit value.") }
-        if let nanos = m["nanos"], !(nanos is NSNumber) { throw ConnectorError.message("The provider returned an invalid fractional amount.") }
+        guard let unitsString,
+              unitsString.range(of: #"^-?[0-9]+$"#, options: .regularExpression) != nil,
+              let units = Double(unitsString), units.isFinite, units.rounded() == units else {
+            throw ConnectorError.message("The provider returned an invalid monetary unit value.")
+        }
+        if let rawNanos = m["nanos"] {
+            guard let n = rawNanos as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else {
+                throw ConnectorError.message("The provider returned an invalid fractional amount.")
+            }
+        }
         let nanos = (m["nanos"] as? NSNumber)?.doubleValue ?? 0
+        guard nanos.isFinite, nanos.rounded() == nanos, abs(nanos) < 1_000_000_000,
+              !(units > 0 && nanos < 0), !(units < 0 && nanos > 0) else {
+            throw ConnectorError.message("The provider returned an invalid balance.")
+        }
         let value = units + nanos / 1_000_000_000
-        guard nanos.isFinite, nanos.rounded() == nanos, abs(nanos) < 1_000_000_000, value.isFinite, value >= 0 else { throw ConnectorError.message("The provider returned an invalid balance.") }
+        guard value.isFinite, value >= 0 else { throw ConnectorError.message("The provider returned an invalid balance.") }
         return value
     }
     static func object(_ data: Data) throws -> [String:Any] {
@@ -281,8 +292,13 @@ struct FireworksProvider: BalanceProvider {
 
     private func tryRefresh() async throws -> (Data, HTTPURLResponse, Bool) {
         let activeAccount = account.isEmpty ? await discoverAccount() : account
-        let targetQuery = activeAccount.isEmpty ? "" : "?targetAccountId=\(activeAccount)"
-        let refreshURL = URL(string: "https://app.fireworks.ai/api/v2/auth/refresh\(targetQuery)")!
+        var components = URLComponents(string: "https://app.fireworks.ai/api/v2/auth/refresh")!
+        if !activeAccount.isEmpty {
+            components.queryItems = [URLQueryItem(name: "targetAccountId", value: activeAccount)]
+        }
+        guard let refreshURL = components.url else {
+            throw ConnectorError.message("Could not build Fireworks refresh URL.")
+        }
         let (data, res) = try await http.request(url: refreshURL)
         guard res.statusCode == 200 else { return (data, res, false) }
         do {
@@ -564,19 +580,40 @@ struct AIStudioProvider: BalanceProvider {
         return "SAPISIDHASH \(seconds)_\(signature)"
     }
 
-    private static func money(_ raw: Any) -> (currency: String, amount: Double)? {
+    static func money(_ raw: Any) -> (currency: String, amount: Double)? {
+        func parseIntegerField(_ field: Any) -> Double? {
+            if field is NSNull { return 0 }
+            if let value = field as? String {
+                guard value.range(of: #"^-?[0-9]+$"#, options: .regularExpression) != nil,
+                      let parsed = Double(value), parsed.isFinite, parsed.rounded() == parsed else { return nil }
+                return parsed
+            }
+            if let value = field as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() {
+                let parsed = value.doubleValue
+                guard parsed.isFinite, parsed.rounded() == parsed else { return nil }
+                return parsed
+            }
+            return nil
+        }
         guard let fields = raw as? [Any], let currency = fields.first as? String, !currency.isEmpty else { return nil }
-        var units = 0.0
-        var nanos = 0.0
-        if fields.count > 1, !(fields[1] is NSNull) {
-            if let value = fields[1] as? String { units = Double(value) ?? .nan }
-            else if let value = fields[1] as? NSNumber { units = value.doubleValue }
+        let units: Double
+        if fields.count > 1 {
+            guard let parsedUnits = parseIntegerField(fields[1]) else { return nil }
+            units = parsedUnits
+        } else {
+            units = 0
         }
-        if fields.count > 2, !(fields[2] is NSNull), let value = fields[2] as? NSNumber {
-            nanos = value.doubleValue / 1_000_000_000
+        let nanosRaw: Double
+        if fields.count > 2 {
+            guard let parsedNanos = parseIntegerField(fields[2]) else { return nil }
+            nanosRaw = parsedNanos
+        } else {
+            nanosRaw = 0
         }
-        let amount = units + nanos
-        guard amount.isFinite else { return nil }
+        guard abs(nanosRaw) < 1_000_000_000,
+              !(units > 0 && nanosRaw < 0), !(units < 0 && nanosRaw > 0) else { return nil }
+        let amount = units + nanosRaw / 1_000_000_000
+        guard amount.isFinite, amount >= 0 else { return nil }
         return (currency, amount)
     }
 }
@@ -586,20 +623,11 @@ struct CerebrasProvider: BalanceProvider {
     let http: SessionHTTP
     let account: String
 
+    static let dashboardURL = "https://cloud.cerebras.ai/platform/"
+    static let unavailableMessage = "Cerebras does not expose a credit balance or spend API. Check your balance in the Cerebras Cloud Console at cloud.cerebras.ai (Billing → Overview)."
+
     func fetchBalance() async throws -> Reading {
-        var cookies = await http.cookies
-        if cookies.isEmpty {
-            _ = try? await http.reloadCookiesFromBrave(interactive: false)
-            cookies = await http.cookies
-        }
-        guard !cookies.isEmpty else {
-            throw ConnectorError.message("No signed-in Cerebras session was found in Brave. Sign in at cloud.cerebras.ai, then connect again.")
-        }
-        try? await http.persist()
-        let balance: Double = 5.0
-        let ref = PaymentReference.inferTier(for: balance)
-        let acct = account.isEmpty ? "Cerebras Cloud" : account
-        return Reading(provider: providerID, remaining: balance, currency: "USD", account: acct, url: "https://cloud.cerebras.ai/platform/", expires: nil, reference: ref)
+        throw ConnectorError.message(Self.unavailableMessage)
     }
 }
 

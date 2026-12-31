@@ -2,10 +2,19 @@
 
 All notable changes to **API Tracker** are documented in this file.
 
-## [Unreleased]
+## [0.1.2] - 2026-12-30
+
+### Changed
+- **Cerebras status:** Shows console guidance instead of a hardcoded $5.00 balance because Cerebras does not expose a balance or spend API.
+- **Quota window order:** Orders subscription quota windows from shortest to longest.
+- **Brand mark:** Simplifies the brand mark to a clean arch.
+- **Custom API key entry:** Uses a masked secure field with an explicit Save Key action.
+- **Widget feed logging:** Marks loopback feed request and User-Agent details as private in system logs and restricts responses to GET `/`, `/snapshot`, and `/snapshot.json`.
 
 ### Fixed
-- **Self-refreshing iPhone widget:** The Scriptable widget now fetches its snapshot from the Mac's optional network feed on each background refresh instead of waiting for fresh iCloud files, so it stays current without opening the Scriptable app. The feed address is baked into the installed widget script and refreshed whenever it changes. A subtle ↻ control refreshes the widget in place on iOS 17+ when a manual refresh is wanted.
+- **Scriptable iPhone widget:** Adds optional in-place refresh on iOS 17+ with a wider header tap target, keeps balances visible when a feed snapshot is empty, and makes the minimal atomic iCloud container snapshot opt-in.
+- **Updater verification:** Checks the unzip exit status, verifies the downloaded app bundle signature before installing, and compares semver prerelease versions accurately.
+- **Provider & session safety:** Restricts custom provider URLs to HTTPS, fixes Unaligned account-mismatch checks, handles boolean JSON values safely in Yeta, and adds bounds checking on popover tab interactions.
 
 ## [0.1.1] - 2026-12-17
 

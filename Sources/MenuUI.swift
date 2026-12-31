@@ -1120,12 +1120,15 @@ struct ProviderSettingsRow: View {
             Image(systemName: "key.fill")
                 .font(.subheadline)
                 .foregroundStyle(Color.secondary)
-            TextField("Admin API Key (Bearer token)", text: Binding(
-                get: { balance.dynamicAuthHeader ?? "" },
-                set: { app.setAuthHeader($0, for: balance.id) }
-            ))
+            SecureField(
+                (balance.dynamicAuthHeader?.isEmpty == false)
+                    ? "API key saved — paste a new key to replace"
+                    : "Admin API Key (Bearer token)",
+                text: $apiKeyDraft
+            )
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 12.5, design: .monospaced))
+            .onSubmit { saveCustomAuthDraft() }
 
             Button("Paste Key") {
                 if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
@@ -1133,9 +1136,20 @@ struct ProviderSettingsRow: View {
                 }
             }
             .buttonStyle(PaperWhiteButtonStyle())
+
+            Button("Save Key") { saveCustomAuthDraft() }
+                .buttonStyle(PaperWhiteButtonStyle())
+                .disabled(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app.inFlight.contains(balance.id))
         }
         .padding(.leading, 38)
         .padding(.top, 2)
+    }
+
+    private func saveCustomAuthDraft() {
+        let key = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        app.setAuthHeader(key, for: balance.id)
+        apiKeyDraft = ""
     }
 
     private var providerAPIKeyField: some View {

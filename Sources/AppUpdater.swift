@@ -141,7 +141,7 @@ public final class AppUpdater: ObservableObject {
     private var lastCheckedDate: Date?
 
     public var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.2"
     }
 
     public var isSemverNewerAvailable: Bool {
@@ -397,16 +397,37 @@ public final class AppUpdater: ObservableObject {
     }
 
     nonisolated public static func isVersion(_ v1: String, newerThan v2: String) -> Bool {
-        let clean1 = v1.hasPrefix("v") ? String(v1.dropFirst()) : v1
-        let clean2 = v2.hasPrefix("v") ? String(v2.dropFirst()) : v2
-        let parts1 = clean1.split(separator: ".").compactMap { Int($0.filter { $0.isNumber }) }
-        let parts2 = clean2.split(separator: ".").compactMap { Int($0.filter { $0.isNumber }) }
-        let maxCount = max(parts1.count, parts2.count)
+        func splitVersion(_ raw: String) -> (core: [Int], prerelease: [String]) {
+            let trimmed = raw.hasPrefix("v") || raw.hasPrefix("V") ? String(raw.dropFirst()) : raw
+            let withoutBuild = trimmed.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? trimmed
+            let parts = withoutBuild.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            let core = parts[0].split(separator: ".").map { Int($0) ?? 0 }
+            let pre = parts.count > 1 ? parts[1].split(separator: ".").map(String.init) : []
+            return (core, pre)
+        }
+        let a = splitVersion(v1)
+        let b = splitVersion(v2)
+        let maxCount = max(a.core.count, b.core.count)
         for i in 0..<maxCount {
-            let num1 = i < parts1.count ? parts1[i] : 0
-            let num2 = i < parts2.count ? parts2[i] : 0
+            let num1 = i < a.core.count ? a.core[i] : 0
+            let num2 = i < b.core.count ? b.core[i] : 0
             if num1 > num2 { return true }
             if num1 < num2 { return false }
+        }
+        if a.prerelease.isEmpty && b.prerelease.isEmpty { return false }
+        if a.prerelease.isEmpty { return true }
+        if b.prerelease.isEmpty { return false }
+        let preCount = max(a.prerelease.count, b.prerelease.count)
+        for i in 0..<preCount {
+            if i >= a.prerelease.count { return false }
+            if i >= b.prerelease.count { return true }
+            let p1 = a.prerelease[i]
+            let p2 = b.prerelease[i]
+            if p1 == p2 { continue }
+            if let n1 = Int(p1), let n2 = Int(p2) { return n1 > n2 }
+            if Int(p1) != nil { return false }
+            if Int(p2) != nil { return true }
+            return p1.compare(p2, options: .numeric) == .orderedDescending
         }
         return false
     }
@@ -473,11 +494,25 @@ public final class AppUpdater: ObservableObject {
             ditto.arguments = ["-xk", tempZipURL.path, tempExtractDir.path]
             try ditto.run()
             ditto.waitUntilExit()
+            guard ditto.terminationStatus == 0 else {
+                transition(to: .failed(message: "Failed to unpack update archive."))
+                return
+            }
 
             let items = try FileManager.default.contentsOfDirectory(at: tempExtractDir, includingPropertiesForKeys: nil)
             guard let newAppBundle = items.first(where: { $0.pathExtension == "app" }) else {
                 transition(to: .failed(message: "Archive did not contain an application bundle."))
                 if let releaseURL { NSWorkspace.shared.open(releaseURL) }
+                return
+            }
+
+            let verify = Process()
+            verify.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            verify.arguments = ["--verify", "--deep", "--strict", newAppBundle.path]
+            try verify.run()
+            verify.waitUntilExit()
+            guard verify.terminationStatus == 0 else {
+                transition(to: .failed(message: "Update signature check failed."))
                 return
             }
 
@@ -506,13 +541,6 @@ public final class AppUpdater: ObservableObject {
             if let date = self.assetUpdatedAt {
                 UserDefaults.standard.set(date.timeIntervalSince1970, forKey: "APITrackerInstalledAssetTimestamp")
             }
-
-            // Strip any quarantine attribute to ensure Gatekeeper permits in-place relaunch
-            let xattr = Process()
-            xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-            xattr.arguments = ["-dr", "com.apple.quarantine", destURL.path]
-            try? xattr.run()
-            xattr.waitUntilExit()
 
             transition(to: .installing(stage: .relaunching))
             let pid = ProcessInfo.processInfo.processIdentifier

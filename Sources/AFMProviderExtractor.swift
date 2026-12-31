@@ -284,7 +284,7 @@ public enum AFMProviderExtractor {
         let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
         guard let url = URL(string: candidate),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
+              scheme == "https",
               let host = url.host, !host.isEmpty else { return nil }
         return url
     }

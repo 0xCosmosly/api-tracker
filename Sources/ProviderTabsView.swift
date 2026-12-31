@@ -349,13 +349,14 @@ struct ProviderTabItem: Equatable {
     func press(at point: NSPoint) { pressedIndex = index(at: point) }
     func release(at point: NSPoint) {
         defer { pressedIndex = nil }
-        guard let pressedIndex, index(at: point) == pressedIndex else { return }
+        guard let pressedIndex, items.indices.contains(pressedIndex), index(at: point) == pressedIndex else { return }
         onSelect(items[pressedIndex].id)
     }
 
     override func mouseDown(with event: NSEvent) { press(at: location(event)) }
     override func mouseUp(with event: NSEvent) { release(at: location(event)) }
     override func keyDown(with event: NSEvent) {
+        guard !items.isEmpty else { super.keyDown(with: event); return }
         let current = items.firstIndex(where: { $0.id == selectedID }) ?? 0
         switch event.keyCode {
         case 123: // Left arrow

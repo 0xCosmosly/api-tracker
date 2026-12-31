@@ -70,7 +70,7 @@ public final class ChangelogManager: ObservableObject {
         if entries.contains(where: { $0.isCurrent(currentVersion: current) }) {
             self.selectedVersion = current
         } else {
-            self.selectedVersion = entries.first?.version ?? "0.1.1"
+            self.selectedVersion = entries.first?.version ?? "0.1.2"
         }
     }
 
@@ -177,6 +177,33 @@ public final class ChangelogManager: ObservableObject {
 
     public static func builtInEntries() -> [ChangelogEntry] {
         return [
+            ChangelogEntry(
+                version: "0.1.2",
+                releaseDate: "December 30, 2026",
+                title: "API Tracker 0.1.2 — Widget Refresh, Security Hardening & Accuracy Fixes",
+                summary: "Improves Scriptable iPhone widget refresh reliability, hardens update and credential checks, and removes the fabricated Cerebras balance.",
+                highlights: [
+                    "Scriptable widget refreshes in place with a wider tap target and opt-in minimal iCloud snapshot",
+                    "Stops reporting a hardcoded $5.00 balance for Cerebras and points to its console instead",
+                    "Hardens auto-update verification, semver comparison, custom API key entry, and session handling"
+                ],
+                notes: """
+# API Tracker 0.1.2
+
+## Changed
+
+- **Cerebras status:** Shows console guidance instead of a hardcoded $5.00 balance because Cerebras does not expose a balance or spend API.
+- **Quota window order:** Orders subscription quota windows from shortest to longest.
+- **Brand mark:** Simplifies the brand mark to a clean arch.
+- **Custom API key entry:** Uses a masked secure field with an explicit Save Key action.
+
+## Fixed
+
+- **Scriptable iPhone widget:** Adds optional in-place refresh with a wider header tap target, keeps balances visible across fallbacks, and makes the minimal atomic iCloud snapshot opt-in.
+- **Updater & security hardening:** Verifies downloaded app bundle signatures and unzip exit status, compares semver prereleases accurately, restricts custom provider URLs to HTTPS, allows only GET snapshot paths on the loopback widget feed, and fixes account-pinning and bounds checks.
+""",
+                releaseURL: nil
+            ),
             ChangelogEntry(
                 version: "0.1.1",
                 releaseDate: "December 17, 2026",
